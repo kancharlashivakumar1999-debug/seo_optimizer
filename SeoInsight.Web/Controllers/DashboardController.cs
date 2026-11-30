@@ -1,8 +1,7 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
-using SeoInsight.Web.Models.Options;
 using SeoInsight.Web.Infrastructure.Data;
 using SeoInsight.Web.Models.Database;
 using SeoInsight.Web.Models.Domain;
@@ -22,8 +21,10 @@ public class DashboardController : Controller
     private readonly ISeoAuditRepository _auditRepository;
     private readonly IRagAnalysisService _ragAnalysisService;
     private readonly ILogger<DashboardController> _logger;
-    private readonly IHttpClientFactory _httpClientFactory;
-    private readonly TaskWebhookOptions _webhookOptions;
+    private readonly ITaskWebhookService _webhook;
+
+    /// <summary>Run IDs whose analysis is currently executing (guards against duplicate StartAnalyzing calls).</summary>
+    private static readonly ConcurrentDictionary<Guid, byte> AnalysesInFlight = new();
 
     public DashboardController(
         ISerpService serpService,
@@ -33,11 +34,9 @@ public class DashboardController : Controller
         ISeoAuditRepository auditRepository,
         IRagAnalysisService ragAnalysisService,
         ILogger<DashboardController> logger,
-        IHttpClientFactory httpClientFactory,
-        IOptions<TaskWebhookOptions> webhookOptions)
+        ITaskWebhookService webhook)
     {
-        _httpClientFactory = httpClientFactory;
-        _webhookOptions = webhookOptions.Value;
+        _webhook = webhook;
         _serpService = serpService;
         _scraperService = scraperService;
         _chunkingService = chunkingService;
@@ -602,6 +601,21 @@ public class DashboardController : Controller
         // Save SERP Competitors linked to run_id
         await _auditRepository.SaveCompetitorsAsync(runId, taskId, competitorsToSave, ct);
 
+        // Notify the flow (SERP report + "Start Analyzing" approval). Sent for app-started and flow-started runs alike.
+        var taskInfo = await ResolveTaskInfoAsync(taskId.ToString(), report.TaskName, request.Email ?? string.Empty, ct);
+        await _webhook.SendAsync(new SerpCompletedWebhookPayload
+        {
+            RunId = runId.ToString(),
+            TaskName = taskInfo.Name,
+            Website = request.Website,
+            Keyword = kw,
+            Location = loc,
+            CheckEngine = taskInfo.Engine,
+            UserEmail = taskInfo.Email,
+            CurrentPosition = rank,
+            RagInputs = allRagInputs
+        }, ct);
+
         return Ok(new
         {
             success = true,
@@ -623,7 +637,60 @@ public class DashboardController : Controller
 
         _logger.LogInformation("Starting Principal SEO RAG analysis for keyword: {Keyword}, Target Site: {Site}", ragInput.Keyword, ragInput.TargetWebsite);
 
-        var analysisResult = await _ragAnalysisService.RunCompetitiveAnalysisAsync(ragInput, ct);
+        // Ignore repeat requests for the same run (e.g. analysis already started in the app, then approved by email).
+        Guid? dedupRunId = Guid.TryParse(ragInput.RunId, out var rid) && rid != Guid.Empty ? rid : null;
+        if (dedupRunId.HasValue)
+        {
+            var existing = await _auditRepository.GetGapAnalysisByRunIdAsync(dedupRunId.Value, ct);
+            if (existing != null)
+            {
+                _logger.LogInformation("Analysis for run {RunId} already exists; ignoring repeat StartAnalyzing request.", dedupRunId);
+                SeoAnalysisOutputDto? cached = null;
+                try { cached = JsonSerializer.Deserialize<SeoAnalysisOutputDto>(existing.RawResponse ?? "null"); }
+                catch (JsonException ex) { _logger.LogWarning(ex, "Stored analysis for run {RunId} could not be parsed", dedupRunId); }
+                return Ok(new { success = true, alreadyAnalyzed = true, analysis = cached });
+            }
+
+            if (!AnalysesInFlight.TryAdd(dedupRunId.Value, 0))
+            {
+                _logger.LogInformation("Analysis for run {RunId} is already running; ignoring duplicate request.", dedupRunId);
+                return Ok(new { success = true, inProgress = true, analysis = (SeoAnalysisOutputDto?)null });
+            }
+        }
+
+        try
+        {
+            return await ExecuteAnalysisAsync(ragInput, ct);
+        }
+        finally
+        {
+            if (dedupRunId.HasValue) AnalysesInFlight.TryRemove(dedupRunId.Value, out _);
+        }
+    }
+
+    private async Task<IActionResult> ExecuteAnalysisAsync(RagInputDto ragInput, CancellationToken ct)
+    {
+        SeoAnalysisOutputDto analysisResult;
+        try
+        {
+            analysisResult = await _ragAnalysisService.RunCompetitiveAnalysisAsync(ragInput, ct);
+        }
+        catch (Exception ex)
+        {
+            var failedInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
+            await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
+            {
+                RunId = ragInput.RunId ?? string.Empty,
+                TaskName = failedInfo.Name,
+                Website = ragInput.TargetWebsite,
+                Keyword = ragInput.Keyword,
+                Location = ragInput.Location,
+                UserEmail = failedInfo.Email,
+                Success = false,
+                Analysis = $"Analysis failed: {ex.Message}"
+            }, CancellationToken.None);
+            throw;
+        }
 
         // Persist structured Gap Analysis result into PostgreSQL linked to run_id
         try
@@ -680,6 +747,19 @@ public class DashboardController : Controller
             _logger.LogError(ex, "Failed to persist gap analysis to PostgreSQL for run {RunId}", ragInput.RunId);
             throw new InvalidOperationException($"Unable to save RAG analysis output into database: {ex.Message}", ex);
         }
+
+        var doneInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
+        await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
+        {
+            RunId = ragInput.RunId ?? string.Empty,
+            TaskName = doneInfo.Name,
+            Website = ragInput.TargetWebsite,
+            Keyword = ragInput.Keyword,
+            Location = ragInput.Location,
+            UserEmail = doneInfo.Email,
+            Success = true,
+            Analysis = BuildAnalysisSummary(analysisResult)
+        }, ct);
 
         return Ok(new
         {
@@ -779,8 +859,9 @@ public class DashboardController : Controller
             // New task only (no id supplied by the client) -> notify the Power Automate flow.
             if (string.IsNullOrWhiteSpace(idStr))
             {
-                await NotifyTaskCreatedAsync(new TaskWebhookPayload
+                await _webhook.SendAsync(new TaskWebhookPayload
                 {
+                    TaskId = taskId.ToString(),
                     TaskName = name,
                     Website = website,
                     Keyword = targetKeyword,
@@ -802,29 +883,53 @@ public class DashboardController : Controller
         }
     }
 
-    /// <summary>Posts the new task to Power Automate. Never throws: task creation must not depend on the flow.</summary>
-    private async Task NotifyTaskCreatedAsync(TaskWebhookPayload payload, CancellationToken ct)
+    /// <summary>Task details for webhook emails; falls back to request values if the task row is missing.</summary>
+    private async Task<(string Name, string Email, string Engine)> ResolveTaskInfoAsync(
+        string? taskId, string fallbackName, string fallbackEmail, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(_webhookOptions.Url))
-        {
-            _logger.LogWarning("TaskWebhook:Url is not configured; skipping task-created webhook.");
-            return;
-        }
-
         try
         {
-            var client = _httpClientFactory.CreateClient("TaskWebhookClient");
-            using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-            using var response = await client.PostAsync(_webhookOptions.Url, content, ct);
-            if (!response.IsSuccessStatusCode)
+            if (Guid.TryParse(taskId, out var id) && id != Guid.Empty)
             {
-                _logger.LogError("Task webhook returned {Status} for task {Task}", (int)response.StatusCode, payload.TaskName);
+                var task = await _auditRepository.GetTaskByIdAsync(id, ct);
+                if (task != null)
+                {
+                    return (
+                        string.IsNullOrWhiteSpace(task.TaskName) ? fallbackName : task.TaskName,
+                        string.IsNullOrWhiteSpace(task.TargetEmail) ? fallbackEmail : task.TargetEmail,
+                        string.IsNullOrWhiteSpace(task.CheckEngine) ? "live-serp-rag" : task.CheckEngine);
+                }
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex)
         {
-            _logger.LogError(ex, "Task webhook call failed for task {Task}", payload.TaskName);
+            _logger.LogWarning(ex, "Could not load task {TaskId} for webhook; using request values", taskId);
         }
+
+        return (fallbackName, fallbackEmail, "live-serp-rag");
+    }
+
+    /// <summary>Plain-text digest of the analysis, printed as-is in the AnalysisCompleted email.</summary>
+    private static string BuildAnalysisSummary(SeoAnalysisOutputDto? a)
+    {
+        if (a == null) return "Analysis completed.";
+
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(a.TargetAnalysis?.CurrentIntentFit))
+            sb.AppendLine($"Intent fit: {a.TargetAnalysis.CurrentIntentFit}");
+        if (!string.IsNullOrWhiteSpace(a.TargetAnalysis?.OverallDrawbackSummary))
+            sb.AppendLine().AppendLine(a.TargetAnalysis.OverallDrawbackSummary);
+        if (a.RankPrediction != null)
+            sb.AppendLine().AppendLine($"Rank: #{a.RankPrediction.BaselinePosition} -> projected {a.RankPrediction.ProjectedRange} in {a.RankPrediction.TimelineWeeks} weeks");
+        var actions = a.RecommendedModifications?.ActionPlan?.OrderBy(x => x.Priority).Take(3).ToList();
+        if (actions is { Count: > 0 })
+        {
+            sb.AppendLine().AppendLine("Top actions:");
+            foreach (var x in actions) sb.AppendLine($"{x.Priority}. {x.Action}");
+        }
+
+        var text = sb.ToString().Trim();
+        return text.Length > 0 ? text : "Analysis completed.";
     }
 
     [HttpPost]

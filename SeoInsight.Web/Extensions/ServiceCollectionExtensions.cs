@@ -129,6 +129,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEmbeddingService, EmbeddingService>();
         services.AddScoped<IVectorStore, PostgresVectorStore>();
         services.AddScoped<IRagAnalysisService, RagAnalysisService>();
+        services.AddScoped<ITaskWebhookService, TaskWebhookService>();
 
         // Database & Repositories (PostgreSQL + Dapper)
         services.AddSingleton<Infrastructure.Data.IDbConnectionFactory, Infrastructure.Data.NpgsqlConnectionFactory>();
