@@ -17,7 +17,6 @@ public class DashboardController : Controller
     private readonly IChunkingService _chunkingService;
     private readonly IVectorStore _vectorStore;
     private readonly ISeoAuditRepository _auditRepository;
-    private readonly ITaskRepository _taskRepository;
     private readonly IRagAnalysisService _ragAnalysisService;
     private readonly ILogger<DashboardController> _logger;
 
@@ -27,7 +26,6 @@ public class DashboardController : Controller
         IChunkingService chunkingService,
         IVectorStore vectorStore,
         ISeoAuditRepository auditRepository,
-        ITaskRepository taskRepository,
         IRagAnalysisService ragAnalysisService,
         ILogger<DashboardController> logger)
     {
@@ -36,7 +34,6 @@ public class DashboardController : Controller
         _chunkingService = chunkingService;
         _vectorStore = vectorStore;
         _auditRepository = auditRepository;
-        _taskRepository = taskRepository;
         _ragAnalysisService = ragAnalysisService;
         _logger = logger;
     }
@@ -50,7 +47,6 @@ public class DashboardController : Controller
     public async Task<IActionResult> GetDashboardState(CancellationToken ct)
     {
         var taskList = (await _auditRepository.GetAllTasksAsync(ct)).ToList();
-        var reports = await _taskRepository.GetAllReportsAsync(ct);
         var recentRanksMap = await _auditRepository.GetRecentRanksForAllTasksAsync(ct);
 
         int totalKeywords = 0;
@@ -145,8 +141,18 @@ public class DashboardController : Controller
             success = true,
             metrics,
             tasks = taskList,
-            biggestMoves,
-            reports
+            biggestMoves
+        });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetRecentRunsPaged([FromQuery] Guid? taskId = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 8, CancellationToken ct = default)
+    {
+        var pagedRuns = await _auditRepository.GetRecentRunsPagedAsync(taskId, page, pageSize, ct);
+        return Ok(new
+        {
+            success = true,
+            paged = pagedRuns
         });
     }
 

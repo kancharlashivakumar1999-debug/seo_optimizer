@@ -95,6 +95,13 @@
 .tbl-custom tr:last-child td { border-bottom: none; }
 .up { color: var(--c-up); }
 .dn { color: var(--c-dn); }
+.mv-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
 .mv-item {
   display: flex;
   align-items: center;
@@ -265,7 +272,6 @@ window.fetch = async function(...args) {
 
 /* ---------- state ---------- */
 let tasks = [];
-let reports = [];
 let dashboardMetrics = null;
 let biggestMoves = [];
 let currentRagInputs = {};
@@ -284,8 +290,7 @@ async function syncFromDb(){
       if(data.success) {
         dashboardMetrics = data.metrics || null;
         biggestMoves = data.biggestMoves || [];
-        reports = data.reports || [];
-        
+
         if(data.tasks && data.tasks.length) {
           tasks = data.tasks.map((t, idx) => {
             let kwList = [];
@@ -731,7 +736,7 @@ function renderDashboard(){
             <p class="c-lbl" style="margin-top:2px;">Latest run vs previous</p>
           </div>
         </div>
-        <div style="margin-top:8px">
+        <div class="mv-list" style="margin-top:8px">
           ${biggestMoves && biggestMoves.length ? biggestMoves.map(bm => `
             <div class="mv-item">
               <span class="pill" style="background:${bm.delta >= 0 ? 'var(--c-up-bg)' : 'var(--c-dn-bg)'};color:${bm.delta >= 0 ? 'var(--c-up)' : 'var(--c-dn)'}">
@@ -766,16 +771,15 @@ function renderDashboard(){
         </a>
       </div>
       <div class="tbl-wrap" style="margin:0;padding:0;overflow-x:auto;">
-        <table class="tbl-custom" style="width:100%;border-collapse:collapse;table-layout:fixed;min-width:760px;">
+        <table class="tbl-custom" style="width:100%;border-collapse:collapse;table-layout:fixed;min-width:680px;">
           <thead>
             <tr>
-              <th style="width:26%">Task</th>
-              <th style="width:20%">Keyword</th>
-              <th style="width:8%">Runs</th>
-              <th style="width:10%">Avg rank</th>
-              <th style="width:10%">Change</th>
-              <th style="width:10%">Trend</th>
-              <th style="width:16%;text-align:right">Action</th>
+              <th style="width:30%">Task</th>
+              <th style="width:24%">Keyword</th>
+              <th style="width:10%">Runs</th>
+              <th style="width:12%">Avg rank</th>
+              <th style="width:12%">Change</th>
+              <th style="width:12%">Trend</th>
             </tr>
           </thead>
           <tbody id="taskOverviewTbody"></tbody>
@@ -807,9 +811,10 @@ function renderDashboard(){
               <th style="width:18%;text-align:right">Status</th>
             </tr>
           </thead>
-          <tbody id="recentRunsTbody"></tbody>
+          <tbody id="recentRunsTbody">          </tbody>
         </table>
       </div>
+      <div id="recentRunsPagination" style="display:flex;justify-content:space-between;align-items:center;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:8px;font-size:12.5px;gap:8px;flex-wrap:wrap;"></div>
     </div>
   `;
 
@@ -921,7 +926,7 @@ function renderTaskOverviewRows(){
   if(!tb) return;
 
   if(!tasks.length) {
-    tb.innerHTML = `<tr><td colspan="7" class="c-lbl" style="text-align:center;padding:24px;">No ranking tasks found. Click "New task" to begin.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="6" class="c-lbl" style="text-align:center;padding:24px;">No ranking tasks found. Click "New task" to begin.</td></tr>`;
     return;
   }
 
@@ -968,64 +973,95 @@ function renderTaskOverviewRows(){
         <td>
           ${sparklineSvg}
         </td>
-        <td style="text-align:right" onclick="event.stopPropagation()">
-          <button class="btn sm primary" onclick="location.hash='taskchart-${t.id}'" title="View historical runs vs rank chart" style="padding:4px 9px;font-size:12px;">
-            <i class="ti ti-chart-line"></i> View Report
-          </button>
-        </td>
       </tr>
     `;
   }).join("");
 }
 
-function renderRecentRunsRows(filterTaskId = ""){
+let recentRunsCurrentPage = 1;
+const recentRunsPageSize = 8;
+let recentRunsRequestId = 0;
+
+async function renderRecentRunsRows(filterTaskId = "", page = recentRunsCurrentPage){
   const tb = $("#recentRunsTbody");
   if(!tb) return;
 
-  let allRuns = [];
-  tasks.forEach(t => {
-    if(filterTaskId && t.id !== filterTaskId) return;
-    (t.recentRanks || []).forEach((rk, i) => {
-      allRuns.push({
-        taskId: t.id,
-        taskName: t.name,
-        runNumber: i + 1,
-        when: t.lastRunAt,
-        score: Math.min(100, Math.max(40, 100 - rk * 3)),
-        rank: rk,
-        change: i > 0 ? (t.recentRanks[i-1] - rk) : 0,
-        status: "Completed"
-      });
-    });
-  });
+  recentRunsCurrentPage = Math.max(1, page);
+  const requestId = ++recentRunsRequestId;
+  const pagination = $("#recentRunsPagination");
+  tb.innerHTML = `<tr><td colspan="6" class="c-lbl" style="text-align:center;padding:24px;">Loading recent reports...</td></tr>`;
+  if(pagination) pagination.innerHTML = "";
 
-  if(!allRuns.length) {
-    tb.innerHTML = `<tr><td colspan="6" class="c-lbl" style="text-align:center;padding:24px;">No execution runs recorded yet. Open a task to run live SERP.</td></tr>`;
-    return;
+  const params = new URLSearchParams({ page: String(recentRunsCurrentPage), pageSize: String(recentRunsPageSize) });
+  if(filterTaskId) params.set("taskId", filterTaskId);
+
+  try {
+    const response = await fetch(`/Dashboard/GetRecentRunsPaged?${params}`);
+    if(!response.ok) throw new Error("Failed to load recent reports.");
+    const data = await response.json();
+    if(requestId !== recentRunsRequestId || !tb.isConnected) return;
+
+    const paged = data.paged;
+    if(!paged) throw new Error("The recent reports response was invalid.");
+    const pageRuns = paged.items || [];
+    recentRunsCurrentPage = paged.page;
+
+    if(!pageRuns.length) {
+      tb.innerHTML = `<tr><td colspan="6" class="c-lbl" style="text-align:center;padding:24px;">No execution runs recorded yet. Open a task to run live SERP.</td></tr>`;
+    } else {
+      tb.innerHTML = pageRuns.map(r => {
+        const rankChange = r.rankChange == null ? 0 : Number(r.rankChange);
+        const changeClass = rankChange >= 0 ? "up" : "dn";
+        const changeTxt = rankChange > 0 ? `↑${Math.abs(rankChange)}` : (rankChange < 0 ? `↓${Math.abs(rankChange)}` : "");
+        const status = r.runStatus || "Unknown";
+        const isCompleted = status.toLowerCase() === "completed";
+        return `
+          <tr style="cursor:pointer;" onclick="location.hash='report-${r.runId}'">
+            <td style="font-weight:600;">
+              <span class="cell-ellipsis" title="${esc(r.taskName)}">${esc(r.taskName)}</span>
+            </td>
+            <td>#${r.runNumber}</td>
+            <td style="color:var(--c-sub);white-space:nowrap;">${fmtDT(r.startedAt)}</td>
+            <td>${r.visibilityScore}</td>
+            <td>${fmtRank(r.averageRank)} <span class="${changeClass}">${changeTxt}</span></td>
+            <td style="text-align:right;">
+              <span class="pill" style="background:${isCompleted ? "var(--c-up-bg)" : "var(--c-dn-bg)"};color:${isCompleted ? "var(--c-up)" : "var(--c-dn)"};">
+                ${esc(status)}
+              </span>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    const rangeStart = paged.totalCount ? ((paged.page - 1) * paged.pageSize) + 1 : 0;
+    const rangeEnd = Math.min(paged.page * paged.pageSize, paged.totalCount);
+    if(pagination) {
+      const totalPages = Math.max(1, paged.totalPages);
+      pagination.innerHTML = `
+        <span class="c-lbl">Showing ${rangeStart}–${rangeEnd} of ${paged.totalCount} reports</span>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button class="btn sm" ${paged.page <= 1 ? "disabled" : ""} data-reportpage="1" aria-label="First page" title="First page">
+            <i class="ti ti-chevrons-left"></i> First
+          </button>
+          <button class="btn sm" ${paged.page <= 1 ? "disabled" : ""} data-reportpage="${paged.page - 1}">
+            <i class="ti ti-chevron-left"></i> Previous
+          </button>
+          <span class="c-lbl" style="white-space:nowrap;">Page ${paged.page} of ${totalPages}</span>
+          <button class="btn sm" ${paged.page >= totalPages ? "disabled" : ""} data-reportpage="${paged.page + 1}">
+            Next <i class="ti ti-chevron-right"></i>
+          </button>
+          <button class="btn sm" ${paged.page >= totalPages ? "disabled" : ""} data-reportpage="${totalPages}" aria-label="Last page" title="Last page">
+            Last <i class="ti ti-chevrons-right"></i>
+          </button>
+        </div>
+      `;
+    }
+  } catch(error) {
+    if(requestId !== recentRunsRequestId || !tb.isConnected) return;
+    console.error("Failed to load recent reports:", error);
+    tb.innerHTML = `<tr><td colspan="6" class="c-lbl" style="text-align:center;padding:24px;">Could not load recent reports. Please try again.</td></tr>`;
   }
-
-  allRuns.reverse();
-
-  tb.innerHTML = allRuns.slice(0, 8).map(r => {
-    const changeClass = r.change >= 0 ? "up" : "dn";
-    const changeTxt = r.change > 0 ? `↑${r.change}` : (r.change < 0 ? `↓${Math.abs(r.change)}` : "");
-    return `
-      <tr style="cursor:pointer;" onclick="location.hash='task-${r.taskId}'">
-        <td style="font-weight:600;">
-          <span class="cell-ellipsis" title="${esc(r.taskName)}">${esc(r.taskName)}</span>
-        </td>
-        <td>#${r.runNumber}</td>
-        <td style="color:var(--c-sub);white-space:nowrap;">${fmtDT(r.when)}</td>
-        <td>${r.score}</td>
-        <td>#${r.rank} <span class="${changeClass}">${changeTxt}</span></td>
-        <td style="text-align:right;">
-          <span class="pill" style="background:var(--c-up-bg);color:var(--c-up);">
-            <i class="ti ti-check"></i> ${r.status}
-          </span>
-        </td>
-      </tr>
-    `;
-  }).join("");
 }
 
 /* ---------- Tasks View ---------- */
@@ -1766,11 +1802,23 @@ document.addEventListener("click", e => {
     }
     return;
   }
+
+  const reportPageBtn = e.target.closest("[data-reportpage]");
+  if(reportPageBtn) {
+    e.stopPropagation();
+    const targetPage = parseInt(reportPageBtn.dataset.reportpage, 10);
+    const taskFilter = $("#taskFilterSelect");
+    if(!isNaN(targetPage)) {
+      renderRecentRunsRows(taskFilter ? taskFilter.value : "", targetPage);
+    }
+    return;
+  }
 });
 
 document.addEventListener("change", e => {
   if(e.target.id === "taskFilterSelect") {
-    renderRecentRunsRows(e.target.value);
+    recentRunsCurrentPage = 1;
+    renderRecentRunsRows(e.target.value, 1);
   }
 });
 
