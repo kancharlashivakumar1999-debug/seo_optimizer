@@ -560,7 +560,7 @@ function renderAnalysisOutput(data) {
   const confText = typeof conf === 'number' ? (conf * 100).toFixed(0) + "%" : "–";
 
   el.innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+    <div class="rs-2col" style="margin-bottom:14px;">
       <div style="background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;">
         <h4 style="color:var(--c-accent);margin:0 0 6px;font-size:13px;display:flex;align-items:center;gap:6px;">
           <i class="ti ti-target-arrow"></i> Target Assessment
@@ -589,7 +589,7 @@ function renderAnalysisOutput(data) {
       <h4 style="margin:0 0 8px;font-size:13px;display:flex;align-items:center;gap:6px;">
         <i class="ti ti-arrows-split-2"></i> Competitive Gap Analysis
       </h4>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div class="rs-2col">
         <div>
           <strong style="font-size:12px;color:var(--c-dn);">Our Major Drawbacks:</strong>
           <ul style="font-size:12px;margin:4px 0 0 16px;padding:0;line-height:1.5;">
@@ -675,7 +675,7 @@ function renderDashboard(){
     </div>
 
     <!-- 4 Compact KPI Cards -->
-    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px;">
+    <div class="rs-4col" style="margin-bottom:16px;">
       <div class="c-card">
         <div style="display:flex;justify-content:space-between">
           <p class="c-lbl">Avg rank</p>
@@ -721,7 +721,7 @@ function renderDashboard(){
     </div>
 
     <!-- Chart & Biggest Moves Row -->
-    <div style="display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:12px;margin-bottom:16px;">
+    <div class="rs-main" style="margin-bottom:16px;">
       <div class="c-card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
           <div>
@@ -1490,7 +1490,7 @@ async function renderTaskChartReport(taskId){
       </div>
 
       <!-- Quick KPI strip for this task -->
-      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px;">
+      <div class="rs-4col" style="margin-bottom:16px;">
         <div class="c-card">
           <p class="c-lbl">Latest rank</p>
           <p class="c-num" style="color:var(--c-accent)">${latestRank ? '#' + latestRank : '–'}</p>
@@ -1838,6 +1838,7 @@ document.addEventListener("change", e => {
   }
 });
 
+$("#themeBtnM")?.addEventListener("click", () => $("#themeBtn")?.click());
 const themeBtn = $("#themeBtn");
 if(themeBtn) {
   themeBtn.onclick = () => {
