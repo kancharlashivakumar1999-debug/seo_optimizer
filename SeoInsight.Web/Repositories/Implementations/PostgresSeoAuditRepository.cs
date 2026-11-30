@@ -163,6 +163,29 @@ public sealed class PostgresSeoAuditRepository : ISeoAuditRepository, ITaskRepos
         };
     }
 
+    public async Task<PagedResult<TaskRunSummaryProjection>> GetRecentRunsPagedAsync(Guid? taskId, int page, int pageSize, CancellationToken ct = default)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Max(1, Math.Min(100, pageSize));
+        int offset = (page - 1) * pageSize;
+
+        using var conn = _connectionFactory.CreateConnection();
+        using var multi = await conn.QueryMultipleAsync(new CommandDefinition(
+            SqlQueries.GetRecentRunsPaged,
+            new { TaskId = taskId, Offset = offset, Limit = pageSize },
+            cancellationToken: ct));
+        var items = (await multi.ReadAsync<TaskRunSummaryProjection>()).ToList();
+        var totalCount = await multi.ReadFirstAsync<int>();
+
+        return new PagedResult<TaskRunSummaryProjection>
+        {
+            Items = items,
+            Page = page,
+            PageSize = pageSize,
+            TotalCount = totalCount
+        };
+    }
+
     public async Task<IEnumerable<TaskRunSummaryProjection>> GetTaskChartRunsAsync(Guid taskId, CancellationToken ct = default)
     {
         using var conn = _connectionFactory.CreateConnection();

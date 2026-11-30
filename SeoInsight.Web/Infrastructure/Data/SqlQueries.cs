@@ -90,6 +90,45 @@ public static class SqlQueries
 
         SELECT COUNT(*) FROM task_runs WHERE task_id = @TaskId AND is_active = TRUE;";
 
+    public const string GetRecentRunsPaged = @"
+        SELECT
+            r.run_id AS RunId,
+            r.task_id AS TaskId,
+            t.task_name AS TaskName,
+            (
+                SELECT previous.average_rank - r.average_rank
+                FROM task_runs previous
+                WHERE previous.task_id = r.task_id
+                    AND previous.is_active = TRUE
+                    AND (previous.started_at, previous.run_id) < (r.started_at, r.run_id)
+                ORDER BY previous.started_at DESC, previous.run_id DESC
+                LIMIT 1
+            ) AS RankChange,
+            r.run_number AS RunNumber,
+            r.run_status AS RunStatus,
+            r.run_note AS RunNote,
+            r.implemented_changes::text AS ImplementedChangesJson,
+            r.visibility_score AS VisibilityScore,
+            r.average_rank AS AverageRank,
+            r.total_keywords_checked AS TotalKeywordsChecked,
+            r.top10_hits AS Top10Hits,
+            r.summary AS Summary,
+            r.duration_seconds AS DurationSeconds,
+            r.started_at AS StartedAt,
+            r.finished_at AS FinishedAt,
+            r.created_at AS CreatedAt,
+            EXISTS (SELECT 1 FROM gap_analysis_results g WHERE g.run_id = r.run_id) AS HasGapAnalysis
+        FROM task_runs r
+        INNER JOIN audit_tasks t ON t.task_id = r.task_id AND t.is_active = TRUE
+        WHERE r.is_active = TRUE AND (@TaskId IS NULL OR r.task_id = @TaskId)
+        ORDER BY r.started_at DESC, r.run_id DESC
+        OFFSET @Offset LIMIT @Limit;
+
+        SELECT COUNT(*)
+        FROM task_runs r
+        INNER JOIN audit_tasks t ON t.task_id = r.task_id AND t.is_active = TRUE
+        WHERE r.is_active = TRUE AND (@TaskId IS NULL OR r.task_id = @TaskId);";
+
     public const string GetTaskByIdProjected = @"
         SELECT 
             t.task_id AS TaskId,

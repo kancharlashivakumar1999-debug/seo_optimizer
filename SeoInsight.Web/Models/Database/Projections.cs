@@ -62,7 +62,9 @@ public sealed class TaskRunSummaryProjection
 {
     public Guid RunId { get; set; }
     public Guid TaskId { get; set; }
-    public int RunNumber { get; set; }
+    public string TaskName { get; set; } = string.Empty;
+    public decimal? RankChange { get; set; }
+    public int RunNumber { get; set;}
     public string RunStatus { get; set; } = "Completed";
     public string? RunNote { get; set; }
     public string ImplementedChangesJson { get; set; } = "[]";
