@@ -45,6 +45,9 @@ public static class ServiceCollectionExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<TaskWebhookOptions>()
+            .Bind(configuration.GetSection(TaskWebhookOptions.SectionName));
+
         return services;
     }
 
@@ -99,6 +102,13 @@ public static class ServiceCollectionExtensions
         })
         .AddPolicyHandler(retryPolicy)
         .AddPolicyHandler(Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(180)));
+
+        // Power Automate webhook: single attempt (no retry) so a task is never POSTed twice.
+        services.AddHttpClient("TaskWebhookClient", (sp, client) =>
+        {
+            var options = sp.GetRequiredService<IOptions<TaskWebhookOptions>>().Value;
+            client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+        });
 
         return services;
     }

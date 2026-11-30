@@ -1,5 +1,8 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using SeoInsight.Web.Models.Options;
 using SeoInsight.Web.Infrastructure.Data;
 using SeoInsight.Web.Models.Database;
 using SeoInsight.Web.Models.Domain;
@@ -19,6 +22,8 @@ public class DashboardController : Controller
     private readonly ISeoAuditRepository _auditRepository;
     private readonly IRagAnalysisService _ragAnalysisService;
     private readonly ILogger<DashboardController> _logger;
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly TaskWebhookOptions _webhookOptions;
 
     public DashboardController(
         ISerpService serpService,
@@ -27,8 +32,12 @@ public class DashboardController : Controller
         IVectorStore vectorStore,
         ISeoAuditRepository auditRepository,
         IRagAnalysisService ragAnalysisService,
-        ILogger<DashboardController> logger)
+        ILogger<DashboardController> logger,
+        IHttpClientFactory httpClientFactory,
+        IOptions<TaskWebhookOptions> webhookOptions)
     {
+        _httpClientFactory = httpClientFactory;
+        _webhookOptions = webhookOptions.Value;
         _serpService = serpService;
         _scraperService = scraperService;
         _chunkingService = chunkingService;
@@ -766,12 +775,55 @@ public class DashboardController : Controller
             };
 
             await _auditRepository.SaveTaskAsync(entity, ct);
+
+            // New task only (no id supplied by the client) -> notify the Power Automate flow.
+            if (string.IsNullOrWhiteSpace(idStr))
+            {
+                await NotifyTaskCreatedAsync(new TaskWebhookPayload
+                {
+                    TaskName = name,
+                    Website = website,
+                    Keyword = targetKeyword,
+                    Location = targetLocation,
+                    Prompt = prompt,
+                    CheckEngine = entity.CheckEngine,
+                    ChecksPerRun = entity.RepeatsPerRun,
+                    UserEmail = email,
+                    CreatedAt = entity.CreatedAt.ToString("o")
+                }, ct);
+            }
+
             return Ok(new { success = true, taskId });
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to save/edit task in PostgreSQL");
             return StatusCode(500, new { message = ex.Message });
+        }
+    }
+
+    /// <summary>Posts the new task to Power Automate. Never throws: task creation must not depend on the flow.</summary>
+    private async Task NotifyTaskCreatedAsync(TaskWebhookPayload payload, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_webhookOptions.Url))
+        {
+            _logger.LogWarning("TaskWebhook:Url is not configured; skipping task-created webhook.");
+            return;
+        }
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient("TaskWebhookClient");
+            using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync(_webhookOptions.Url, content, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError("Task webhook returned {Status} for task {Task}", (int)response.StatusCode, payload.TaskName);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogError(ex, "Task webhook call failed for task {Task}", payload.TaskName);
         }
     }
 
