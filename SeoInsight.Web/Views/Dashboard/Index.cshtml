@@ -1114,6 +1114,7 @@ async function renderTasks(page = 1){
             <tr>
               <th>Task</th>
               <th>Website</th>
+              <th>Email</th>
               <th>Target Keyword</th>
               <th>Location</th>
               <th>Latest Rank</th>
@@ -1129,6 +1130,7 @@ async function renderTasks(page = 1){
                   ${esc(t.taskName || t.targetWebsite)}
                 </td>
                 <td style="color:var(--c-sub);">${esc(t.targetWebsite)}</td>
+                <td style="color:var(--c-sub);font-size:12px;">${esc(t.targetEmail || t.email || '-')}</td>
                 <td><span class="chip" style="font-size:11px;">${esc(t.targetKeyword)}</span></td>
                 <td>${esc(t.targetLocation)}</td>
                 <td><b>${t.latestAverageRank ? '#' + (Math.round(t.latestAverageRank*10)/10) : t.totalRuns>0 ? '#50+' : '-'}</b></td>
@@ -1137,7 +1139,7 @@ async function renderTasks(page = 1){
                   <button class="btn sm" onclick="location.hash='task-${t.taskId}'">Details</button>
                 </td>
               </tr>
-            `).join("") : `<tr><td colspan="7" class="c-lbl" style="text-align:center;padding:24px;">No tasks configured yet. Click "New task" above.</td></tr>`}
+            `).join("") : `<tr><td colspan="8" class="c-lbl" style="text-align:center;padding:24px;">No tasks configured yet. Click "New task" above.</td></tr>`}
           </tbody>
         </table>
       </div>
