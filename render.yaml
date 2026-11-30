@@ -1,16 +1,16 @@
 services:
   - type: web
-    name: seoinsight-web
+    name: seoinsight-dev
     env: docker
     dockerfilePath: Dockerfile
     plan: free
     region: oregon
-    branch: main
+    branch: dev
     healthCheckPath: /health
     autoDeploy: true
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
-        value: Production
+        value: Development
       - key: ASPNETCORE_URLS
         value: http://+:8080
       - key: PORT
