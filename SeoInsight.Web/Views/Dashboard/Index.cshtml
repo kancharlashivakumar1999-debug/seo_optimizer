@@ -820,7 +820,7 @@ function renderDashboard(){
           <tbody id="recentRunsTbody">          </tbody>
         </table>
       </div>
-      <div id="recentRunsPagination" style="display:flex;justify-content:space-between;align-items:center;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:8px;font-size:12.5px;gap:8px;flex-wrap:wrap;"></div>
+      <div id="recentRunsPagination" class="pager" style="display:flex;justify-content:space-between;align-items:center;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:8px;font-size:12.5px;gap:8px;flex-wrap:wrap;"></div>
     </div>
   `;
 
@@ -1049,7 +1049,7 @@ async function renderRecentRunsRows(filterTaskId = "", page = recentRunsCurrentP
       const totalPages = Math.max(1, paged.totalPages);
       pagination.innerHTML = `
         <span class="c-lbl">Showing ${rangeStart}–${rangeEnd} of ${paged.totalCount} reports</span>
-        <div style="display:flex;gap:6px;align-items:center;">
+        <div class="pager-btns" style="display:flex;gap:6px;align-items:center;">
           <button class="btn sm" ${paged.page <= 1 ? "disabled" : ""} data-reportpage="1" aria-label="First page" title="First page">
             <i class="ti ti-chevrons-left"></i> First
           </button>
@@ -1146,11 +1146,11 @@ async function renderTasks(page = 1){
 
       <!-- Pagination Footer -->
       ${paged.totalPages > 1 ? `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:8px;font-size:12.5px;">
+        <div class="pager" style="display:flex;justify-content:space-between;align-items:center;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:8px;font-size:12.5px;">
           <span class="c-lbl">
             Showing ${(paged.page - 1) * paged.pageSize + 1}–${Math.min(paged.page * paged.pageSize, paged.totalCount)} of ${paged.totalCount} tasks
           </span>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div class="pager-btns" style="display:flex;gap:6px;align-items:center;">
             <button class="btn sm" ${paged.page <= 1 ? 'disabled style="opacity:0.5;pointer-events:none;"' : ''} data-taskpage="${paged.page - 1}">
               <i class="ti ti-chevron-left"></i> Previous
             </button>
@@ -1261,11 +1261,11 @@ async function renderDetail(t, page = 1){
 
       <!-- Runs Pagination Footer -->
       ${pagedRuns.totalPages > 1 ? `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:8px;font-size:12.5px;">
+        <div class="pager" style="display:flex;justify-content:space-between;align-items:center;padding:12px 8px 4px;border-top:1px solid var(--line);margin-top:8px;font-size:12.5px;">
           <span class="c-lbl">
             Showing ${(pagedRuns.page - 1) * pagedRuns.pageSize + 1}–${Math.min(pagedRuns.page * pagedRuns.pageSize, pagedRuns.totalCount)} of ${pagedRuns.totalCount} runs
           </span>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div class="pager-btns" style="display:flex;gap:6px;align-items:center;">
             <button class="btn sm" ${pagedRuns.page <= 1 ? 'disabled style="opacity:0.5;pointer-events:none;"' : ''} data-runpage="${pagedRuns.page - 1}" data-runtask="${taskId}">
               <i class="ti ti-chevron-left"></i> Previous
             </button>

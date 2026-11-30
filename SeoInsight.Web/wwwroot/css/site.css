@@ -304,6 +304,24 @@ select,.field input,.field textarea{background:var(--surface);border:1px solid v
 .mobile-top .theme-m{border:1px solid var(--line);background:var(--surface);border-radius:var(--radius);padding:6px 10px;cursor:pointer;font-size:16px;line-height:1}
 img,svg,canvas{max-width:100%}
 
+/* Pagination footers: wrap instead of overflowing the card */
+.pager{flex-wrap:wrap;gap:8px 12px;min-width:0}
+.pager-btns{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+@media (max-width:760px){
+  .pager{flex-direction:column;align-items:center!important;justify-content:center!important;text-align:center}
+  .pager-btns{justify-content:center;width:100%}
+  .pager-btns .btn{padding:7px 10px}
+  .pager-btns .ti-chevrons-left,.pager-btns .ti-chevrons-right{margin:0}
+}
+@media (max-width:480px){
+  /* keep only Previous / Page x of y / Next; First & Last stay as icon buttons */
+  .pager-btns [data-reportpage] .ti-chevrons-left+*,
+  .pager-btns .btn[aria-label="First page"],
+  .pager-btns .btn[aria-label="Last page"]{font-size:0}
+  .pager-btns .btn[aria-label="First page"] i,
+  .pager-btns .btn[aria-label="Last page"] i{font-size:15px}
+}
+
 /* Large tablets / small laptops */
 @media (max-width:1100px){
   .rs-4col{grid-template-columns:repeat(2,minmax(0,1fr))}
