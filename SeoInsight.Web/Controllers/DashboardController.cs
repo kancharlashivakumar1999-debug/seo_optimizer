@@ -253,6 +253,7 @@ public class DashboardController : Controller
                     TaskId = taskId,
                     TaskName = string.IsNullOrWhiteSpace(request.TaskName) ? request.Website : request.TaskName,
                     TargetWebsite = request.Website,
+                    TargetEmail = request.Email ?? "",
                     TargetKeyword = kw,
                     TargetLocation = loc,
                     TargetKeywordsJson = JsonSerializer.Serialize(new List<string> { kw }),
@@ -279,6 +280,7 @@ public class DashboardController : Controller
                     TaskId = taskId,
                     TaskName = string.IsNullOrWhiteSpace(request.TaskName) ? request.Website : request.TaskName,
                     TargetWebsite = request.Website,
+                    TargetEmail = request.Email ?? "",
                     TargetKeyword = kw,
                     TargetLocation = loc,
                     TargetKeywordsJson = JsonSerializer.Serialize(new List<string> { kw }),
@@ -706,6 +708,7 @@ public class DashboardController : Controller
             Guid taskId = Guid.TryParse(idStr, out var g) ? g : DbConstants.NewUuidV7();
             string name = task.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "";
             string website = task.TryGetProperty("website", out var wProp) ? wProp.GetString() ?? "" : "";
+            string email = task.TryGetProperty("email", out var eProp) ? eProp.GetString() ?? "" : "";
             string prompt = task.TryGetProperty("prompt", out var pProp) ? pProp.GetString() ?? "" : "";
 
             string targetKeyword = task.TryGetProperty("keyword", out var kwSingleProp) ? kwSingleProp.GetString() ?? "" : "";
@@ -746,6 +749,7 @@ public class DashboardController : Controller
                 TaskId = taskId,
                 TaskName = name,
                 TargetWebsite = website,
+                TargetEmail = email,
                 TargetKeyword = targetKeyword,
                 TargetLocation = targetLocation,
                 TargetKeywordsJson = JsonSerializer.Serialize(kwList),

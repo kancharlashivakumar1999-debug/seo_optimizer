@@ -147,6 +147,11 @@
           <input id="fSite" placeholder="e.g. sparity.com">
         </div>
       </div>
+      <div class="field">
+        <label for="fEmail">Notification / Owner Email</label>
+        <input id="fEmail" type="email" placeholder="e.g. alerts@company.com">
+        <span class="hint">Email address to associate with this task for notifications and reports.</span>
+      </div>
       <div class="row2">
         <div class="field">
           <label for="fKeyword">Target Keyword</label>
@@ -306,6 +311,7 @@ async function syncFromDb(){
               id: t.taskId,
               name: t.taskName || t.targetWebsite,
               website: t.targetWebsite,
+              email: t.targetEmail || "",
               keyword: t.targetKeyword || (kwList.length ? kwList[0] : "General SEO"),
               location: t.targetLocation || (locList.length ? locList[0] : "Global"),
               keywords: kwList.length ? kwList : [t.targetKeyword || "General SEO"],
@@ -766,9 +772,9 @@ function renderDashboard(){
           <p style="font-size:15px;font-weight:600;margin:0">Tasks overview</p>
           <p class="c-lbl" style="margin-top:2px;">Latest run per task, trend across all runs</p>
         </div>
-        <a href="#tasks" class="c-lbl" style="color:var(--c-accent);text-decoration:none;display:flex;align-items:center;gap:4px;font-weight:600;">
+                <!--  <a href="#tasks" class="c-lbl" style="color:var(--c-accent);text-decoration:none;display:flex;align-items:center;gap:4px;font-weight:600;">
           All tasks <i class="ti ti-arrow-right"></i>
-        </a>
+        </a> -->
       </div>
       <div class="tbl-wrap" style="margin:0;padding:0;overflow-x:auto;">
         <table class="tbl-custom" style="width:100%;border-collapse:collapse;table-layout:fixed;min-width:680px;">
@@ -777,7 +783,7 @@ function renderDashboard(){
               <th style="width:30%">Task</th>
               <th style="width:24%">Keyword</th>
               <th style="width:10%">Runs</th>
-              <th style="width:12%">Avg rank</th>
+              <th style="width:12%">Avg rank</th> 
               <th style="width:12%">Change</th>
               <th style="width:12%">Trend</th>
             </tr>
@@ -936,7 +942,10 @@ function renderTaskOverviewRows(){
       ranks = ranks.slice(ranks.length - 6);
     }
 
-    const latest = ranks.length ? ranks[ranks.length - 1] : "–";
+    let latest = ranks.length ? ranks[ranks.length - 1] : "–";
+            if(latest == "–" && t.totalRuns > 0 ){
+                latest = "50+"
+    }
     const prev = ranks.length > 1 ? ranks[ranks.length - 2] : latest;
     const dl = (typeof prev === "number" && typeof latest === "number") ? (prev - latest) : 0;
     
@@ -1122,7 +1131,7 @@ async function renderTasks(page = 1){
                 <td style="color:var(--c-sub);">${esc(t.targetWebsite)}</td>
                 <td><span class="chip" style="font-size:11px;">${esc(t.targetKeyword)}</span></td>
                 <td>${esc(t.targetLocation)}</td>
-                <td><b>${t.latestAverageRank ? '#' + (Math.round(t.latestAverageRank*10)/10) : '#50+'}</b></td>
+                <td><b>${t.latestAverageRank ? '#' + (Math.round(t.latestAverageRank*10)/10) : t.totalRuns>0 ? '#50+' : '-'}</b></td>
                 <td>${t.totalRuns}</td>
                 <td style="text-align:right" onclick="event.stopPropagation()">
                   <button class="btn sm" onclick="location.hash='task-${t.taskId}'">Details</button>
@@ -1185,6 +1194,7 @@ async function renderDetail(t, page = 1){
 
   const taskName = taskEntity.taskName || taskEntity.name || taskEntity.targetWebsite || "Task";
   const website = taskEntity.targetWebsite || taskEntity.website || "";
+  const email = taskEntity.targetEmail || taskEntity.email || "";
   const keyword = taskEntity.targetKeyword || taskEntity.keyword || "";
   const locationName = taskEntity.targetLocation || taskEntity.location || "";
   const totalRuns = pagedRuns.totalCount || 0;
@@ -1200,6 +1210,7 @@ async function renderDetail(t, page = 1){
         <h1 style="font-size:24px;font-weight:700;margin:0;">${esc(taskName)}</h1>
         <div class="c-lbl" style="margin-top:4px;display:flex;gap:16px;flex-wrap:wrap;">
           <span>Website: <b>${esc(website)}</b></span>
+          ${email ? `<span>Email: <b>${esc(email)}</b></span>` : ''}
           <span>Keyword: <b>${esc(keyword)}</b></span>
           <span>Location: <b>${esc(locationName)}</b></span>
         </div>
@@ -1671,6 +1682,7 @@ function openTaskModal(t = null){
   $("#tmTitle").innerHTML = `<i class="ti ti-${t ? 'edit' : 'plus'}"></i> ${t ? 'Edit ranking task' : 'New ranking task'}`;
   $("#fName").value = t ? t.name : "";
   $("#fSite").value = t ? t.website : "";
+  $("#fEmail").value = t ? (t.email || "") : "";
   $("#fKeyword").value = t ? t.keyword : "";
   $("#fLocation").value = t ? t.location : "";
   $("#fPrompt").value = t ? t.prompt : DEFAULT_PROMPT;
@@ -1699,6 +1711,7 @@ $$("[data-close]").forEach(b => b.onclick = closeModals);
 $("#saveTask").onclick = async () => {
   const name = $("#fName").value.trim();
   const site = normDomain($("#fSite").value);
+  const email = $("#fEmail").value.trim();
   const kw = $("#fKeyword").value.trim();
   const loc = $("#fLocation").value.trim();
   const prompt = $("#fPrompt").value.trim();
@@ -1711,6 +1724,7 @@ $("#saveTask").onclick = async () => {
     id: editTaskId || "",
     name: name || site,
     website: site,
+    email: email,
     keyword: kw,
     location: loc,
     keywords: [kw],

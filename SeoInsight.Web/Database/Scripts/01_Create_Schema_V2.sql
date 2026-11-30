@@ -45,6 +45,7 @@ CREATE TABLE audit_tasks (
     task_id UUID PRIMARY KEY DEFAULT generate_uuid_v7(),
     task_name VARCHAR(255) NOT NULL,
     target_website VARCHAR(500) NOT NULL,
+    target_email VARCHAR(255) DEFAULT '',
     target_keywords JSONB NOT NULL DEFAULT '[]'::jsonb,  -- Array of keywords: ["keyword 1", "keyword 2"]
     target_locations JSONB NOT NULL DEFAULT '[]'::jsonb, -- Array of locations: ["Hyderabad, India"]
     prompt_template TEXT,

@@ -56,7 +56,9 @@ public sealed class GlobalExceptionMiddleware
 
         bool isAjax = context.Request.Headers["X-Requested-With"] == "XMLHttpRequest"
                       || context.Request.Headers.Accept.Any(a => a != null && a.Contains("application/json", StringComparison.OrdinalIgnoreCase))
-                      || context.Request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true;
+                      || context.Request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true
+                      || context.Request.Path.StartsWithSegments("/Dashboard")
+                      || context.Request.Path.StartsWithSegments("/api");
 
         if (isAjax)
         {

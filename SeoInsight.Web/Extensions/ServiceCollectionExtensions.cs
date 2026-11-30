@@ -125,6 +125,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISeoAuditRepository, PostgresSeoAuditRepository>();
         services.AddScoped<ITaskRepository, PostgresSeoAuditRepository>();
 
+        // Controllers for direct delegation / API
+        services.AddScoped<Controllers.DashboardController>();
+
         return services;
     }
 }

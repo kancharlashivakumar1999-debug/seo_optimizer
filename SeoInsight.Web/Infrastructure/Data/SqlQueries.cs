@@ -12,6 +12,7 @@ public static class SqlQueries
             t.task_id AS TaskId,
             t.task_name AS TaskName,
             t.target_website AS TargetWebsite,
+            COALESCE(t.target_email, '') AS TargetEmail,
             COALESCE(t.target_keyword, '') AS TargetKeyword,
             COALESCE(t.target_location, '') AS TargetLocation,
             t.target_keywords::text AS TargetKeywordsJson,
@@ -31,7 +32,7 @@ public static class SqlQueries
         FROM audit_tasks t
         LEFT JOIN task_runs r ON r.task_id = t.task_id AND r.is_active = TRUE
         WHERE t.is_active = TRUE
-        GROUP BY t.task_id, t.task_name, t.target_website, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
+        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
         ORDER BY t.created_at DESC;";
 
     public const string GetTasksPaged = @"
@@ -39,6 +40,7 @@ public static class SqlQueries
             t.task_id AS TaskId,
             t.task_name AS TaskName,
             t.target_website AS TargetWebsite,
+            COALESCE(t.target_email, '') AS TargetEmail,
             COALESCE(t.target_keyword, '') AS TargetKeyword,
             COALESCE(t.target_location, '') AS TargetLocation,
             t.target_keywords::text AS TargetKeywordsJson,
@@ -58,7 +60,7 @@ public static class SqlQueries
         FROM audit_tasks t
         LEFT JOIN task_runs r ON r.task_id = t.task_id AND r.is_active = TRUE
         WHERE t.is_active = TRUE
-        GROUP BY t.task_id, t.task_name, t.target_website, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
+        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
         ORDER BY t.created_at DESC
         OFFSET @Offset LIMIT @Limit;
 
@@ -134,6 +136,7 @@ public static class SqlQueries
             t.task_id AS TaskId,
             t.task_name AS TaskName,
             t.target_website AS TargetWebsite,
+            COALESCE(t.target_email, '') AS TargetEmail,
             COALESCE(t.target_keyword, '') AS TargetKeyword,
             COALESCE(t.target_location, '') AS TargetLocation,
             t.target_keywords::text AS TargetKeywordsJson,
@@ -153,19 +156,20 @@ public static class SqlQueries
         FROM audit_tasks t
         LEFT JOIN task_runs r ON r.task_id = t.task_id AND r.is_active = TRUE
         WHERE t.task_id = @TaskId AND t.is_active = TRUE
-        GROUP BY t.task_id, t.task_name, t.target_website, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by;";
+        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by;";
 
     public const string UpsertTask = @"
         INSERT INTO audit_tasks (
-            task_id, task_name, target_website, target_keyword, target_location, target_keywords, target_locations,
+            task_id, task_name, target_website, target_email, target_keyword, target_location, target_keywords, target_locations,
             prompt_template, check_engine, repeats_per_run, status, created_at, updated_at, created_by, updated_by, is_active
         ) VALUES (
-            @TaskId, @TaskName, @TargetWebsite, @TargetKeyword, @TargetLocation, @TargetKeywordsJson::jsonb, @TargetLocationsJson::jsonb,
+            @TaskId, @TaskName, @TargetWebsite, @TargetEmail, @TargetKeyword, @TargetLocation, @TargetKeywordsJson::jsonb, @TargetLocationsJson::jsonb,
             @PromptTemplate, @CheckEngine, @RepeatsPerRun, @Status, @CreatedAt, @UpdatedAt, @CreatedBy, @UpdatedBy, @IsActive
         )
         ON CONFLICT (task_id) DO UPDATE SET
             task_name = EXCLUDED.task_name,
             target_website = EXCLUDED.target_website,
+            target_email = EXCLUDED.target_email,
             target_keyword = EXCLUDED.target_keyword,
             target_location = EXCLUDED.target_location,
             target_keywords = EXCLUDED.target_keywords,
