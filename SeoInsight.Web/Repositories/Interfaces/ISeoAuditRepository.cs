@@ -22,6 +22,7 @@ public interface ISeoAuditRepository
     Task<TaskRunSummaryProjection?> GetRunByIdAsync(Guid runId, CancellationToken ct = default);
     Task<IEnumerable<TaskRunSummaryProjection>> GetRunsByTaskIdAsync(Guid taskId, CancellationToken ct = default);
     Task<PagedResult<TaskRunSummaryProjection>> GetRunsByTaskIdPagedAsync(Guid taskId, int page, int pageSize, CancellationToken ct = default);
+    Task<PagedResult<TaskRunSummaryProjection>> GetRecentRunsPagedAsync(Guid? taskId, int page, int pageSize, CancellationToken ct = default);
     Task<IEnumerable<TaskRunSummaryProjection>> GetTaskChartRunsAsync(Guid taskId, CancellationToken ct = default);
 
     // SERP Competitor Operations (Linked by run_id)
