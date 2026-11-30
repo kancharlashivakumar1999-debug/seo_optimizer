@@ -297,4 +297,75 @@ select,.field input,.field textarea{background:var(--surface);border:1px solid v
 .link-btn{border:0;background:none;color:var(--accent);font-weight:600;cursor:pointer;padding:0;font-size:13.5px}
 @media (max-width:900px){.rep-grid,.two-col{grid-template-columns:1fr}}
 
+/* ---- responsive grids used by the dashboard views ---- */
+.rs-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.rs-4col{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.rs-main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:12px}
+.mobile-top .theme-m{border:1px solid var(--line);background:var(--surface);border-radius:var(--radius);padding:6px 10px;cursor:pointer;font-size:16px;line-height:1}
+img,svg,canvas{max-width:100%}
+
+/* Pagination footers: wrap instead of overflowing the card */
+.pager{flex-wrap:wrap;gap:8px 12px;min-width:0}
+.pager-btns{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+@media (max-width:760px){
+  .pager{flex-direction:column;align-items:center!important;justify-content:center!important;text-align:center}
+  .pager-btns{justify-content:center;width:100%}
+  .pager-btns .btn{padding:7px 10px}
+  .pager-btns .ti-chevrons-left,.pager-btns .ti-chevrons-right{margin:0}
+}
+@media (max-width:480px){
+  /* keep only Previous / Page x of y / Next; First & Last stay as icon buttons */
+  .pager-btns [data-reportpage] .ti-chevrons-left+*,
+  .pager-btns .btn[aria-label="First page"],
+  .pager-btns .btn[aria-label="Last page"]{font-size:0}
+  .pager-btns .btn[aria-label="First page"] i,
+  .pager-btns .btn[aria-label="Last page"] i{font-size:15px}
+}
+
+/* Large tablets / small laptops */
+@media (max-width:1100px){
+  .rs-4col{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rs-main{grid-template-columns:1fr}
+}
+/* Tablets and phones */
+@media (max-width:760px){
+  body{font-size:14.5px}
+  .main{padding:14px 12px 48px}
+  .head{align-items:flex-start;margin-bottom:16px}
+  .head h1{font-size:22px}
+  .mobile-top{flex-wrap:wrap}
+  .mobile-top .nav{margin-left:auto}
+  .rs-2col{grid-template-columns:1fr}
+  .panel{padding:14px}
+  .tbl-wrap{margin:0 -14px;padding:0 14px;-webkit-overflow-scrolling:touch}
+  .kpi{padding:12px 14px}
+  .kpi .v{font-size:24px}
+  .chart-box{height:220px}
+  .toolbar .search{min-width:0;flex-basis:100%}
+  /* modals become full-screen sheets */
+  .scrim{padding:0;align-items:stretch}
+  .modal{width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;border:0}
+  .modal-h,.modal-b,.modal-f{padding-left:14px;padding-right:14px}
+  .modal-f{padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+  /* bigger touch targets + no iOS zoom on focus */
+  .btn,.tabs button,.seg button,.nav a{min-height:40px}
+  input,select,textarea{font-size:16px}
+  .btn{padding:9px 12px}
+  .toast{width:calc(100vw - 24px);max-width:none;justify-content:center;text-align:center}
+}
+/* Small phones */
+@media (max-width:480px){
+  .rs-4col{grid-template-columns:1fr 1fr;gap:8px}
+  .kpis{grid-template-columns:1fr 1fr}
+  .head h1{font-size:20px}
+  .meta-row{gap:10px 14px}
+  .modal-f{flex-wrap:wrap}
+  .modal-f .btn{flex:1 1 120px;justify-content:center}
+  .seg{display:flex;flex-wrap:wrap}
+}
+/* Short landscape phones: keep modals scrollable */
+@media (max-height:500px) and (orientation:landscape){
+  .modal{height:100%;max-height:100%}
+}
+
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

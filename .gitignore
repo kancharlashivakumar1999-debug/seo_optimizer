@@ -20,3 +20,4 @@ SeoInsight.Web/App_Data/
 ## OS Files
 .DS_Store
 Thumbs.db
+/SeoInsight.Web/Database/Dataverse/Dataverse_Schema.md
