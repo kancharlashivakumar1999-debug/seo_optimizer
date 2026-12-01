@@ -38,7 +38,8 @@ public sealed class SerpCompletedWebhookPayload
     [JsonPropertyName("location")] public string Location { get; set; } = string.Empty;
     [JsonPropertyName("checkEngine")] public string CheckEngine { get; set; } = string.Empty;
     [JsonPropertyName("userEmail")] public string UserEmail { get; set; } = string.Empty;
-    [JsonPropertyName("currentPosition")] public int? CurrentPosition { get; set; }
+    /// <summary>Omitted when the site was not found: the flow trigger schema rejects null for an integer field.</summary>
+    [JsonPropertyName("currentPosition")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CurrentPosition { get; set; }
     [JsonPropertyName("ragInputs")] public List<RagInputDto> RagInputs { get; set; } = [];
 }
 
