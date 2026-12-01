@@ -506,6 +506,12 @@ async function startAnalyzingRag(reportId) {
     const result = await response.json();
     const data = result.analysis;
 
+    if (!data) {
+      // Duplicate request: analysis is already running (e.g. approved from the email).
+      toast("Analysis for this run is already in progress. Check back shortly.");
+      return;
+    }
+
     currentAnalyses[reportId] = data;
     renderAnalysisOutput(data);
     toast("SEO Gap Analysis Completed & Saved in PostgreSQL!");
