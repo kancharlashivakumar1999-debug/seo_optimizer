@@ -803,7 +803,7 @@ public class DashboardController : Controller
                 Location = ragInput.Location,
                 UserEmail = failedInfo.Email,
                 Success = false,
-                Analysis = $"Analysis failed: {ex.Message}"
+                Analysis = new AnalysisSummaryPayload { Summary = $"Analysis failed: {ex.Message}" }
             }, CancellationToken.None);
             throw;
         }
@@ -919,7 +919,7 @@ public class DashboardController : Controller
             Location = ragInput.Location,
             UserEmail = doneInfo.Email,
             Success = true,
-            Analysis = BuildAnalysisSummary(analysisResult)
+            Analysis = new AnalysisSummaryPayload { Summary = BuildAnalysisSummary(analysisResult) }
         }, ct);
         hookSw.Stop();
 

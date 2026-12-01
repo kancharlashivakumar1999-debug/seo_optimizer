@@ -54,6 +54,11 @@ public sealed class AnalysisCompletedWebhookPayload
     [JsonPropertyName("location")] public string Location { get; set; } = string.Empty;
     [JsonPropertyName("userEmail")] public string UserEmail { get; set; } = string.Empty;
     [JsonPropertyName("success")] public bool Success { get; set; }
-    /// <summary>Plain-text summary; the flow prints it as-is in the email.</summary>
-    [JsonPropertyName("analysis")] public string Analysis { get; set; } = string.Empty;
+    /// <summary>Structured analysis object matching the Power Automate trigger schema ({ "summary": "..." }).</summary>
+    [JsonPropertyName("analysis")] public AnalysisSummaryPayload Analysis { get; set; } = new();
+}
+
+public sealed class AnalysisSummaryPayload
+{
+    [JsonPropertyName("summary")] public string Summary { get; set; } = string.Empty;
 }
