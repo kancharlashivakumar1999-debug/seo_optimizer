@@ -7,7 +7,8 @@ services:
     region: oregon
     branch: dev
     healthCheckPath: /health
-    autoDeploy: true
+    # Triggered via GitHub Actions Deploy Hook after CI build & tests pass
+    autoDeploy: false
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
         value: Development
