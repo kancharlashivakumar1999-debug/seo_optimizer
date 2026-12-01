@@ -24,27 +24,47 @@ public sealed class TaskWebhookService : ITaskWebhookService
         _logger = logger;
     }
 
-    public async Task SendAsync<TPayload>(TPayload payload, CancellationToken ct = default) where TPayload : class
+    /// <summary>
+    /// Serializes the payload and posts it to the flow in the background, so the browser request is not
+    /// held up by the flow and is not cancelled if the browser disconnects (the caller's token is intentionally ignored).
+    /// </summary>
+    public Task SendAsync<TPayload>(TPayload payload, CancellationToken ct = default) where TPayload : class
     {
+        var name = typeof(TPayload).Name;
+
         if (string.IsNullOrWhiteSpace(_options.Url))
         {
-            _logger.LogWarning("TaskWebhook:Url is not configured; skipping {Payload} webhook.", typeof(TPayload).Name);
-            return;
+            _logger.LogWarning("TaskWebhook:Url is not configured; skipping {Payload} webhook.", name);
+            return Task.CompletedTask;
         }
 
-        try
+        var json = JsonSerializer.Serialize(payload, JsonOptions);
+        var url = _options.Url;
+        _logger.LogInformation("Webhook {Payload} queued.", name);
+
+        _ = Task.Run(async () =>
         {
-            var client = _httpClientFactory.CreateClient("TaskWebhookClient");
-            using var content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
-            using var response = await client.PostAsync(_options.Url, content, ct);
-            if (!response.IsSuccessStatusCode)
+            try
             {
-                _logger.LogError("Webhook {Payload} returned {Status}", typeof(TPayload).Name, (int)response.StatusCode);
+                var client = _httpClientFactory.CreateClient("TaskWebhookClient");
+                using var content = new StringContent(json, Encoding.UTF8, "application/json");
+                using var response = await client.PostAsync(url, content);
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInformation("Webhook {Payload} delivered (HTTP {Status}).", name, (int)response.StatusCode);
+                }
+                else
+                {
+                    _logger.LogError("Webhook {Payload} returned HTTP {Status}.", name, (int)response.StatusCode);
+                }
             }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            _logger.LogError(ex, "Webhook {Payload} call failed", typeof(TPayload).Name);
-        }
+            catch (Exception ex)
+            {
+                // A timeout here usually means the flow answered late; the request was still delivered.
+                _logger.LogError(ex, "Webhook {Payload} call failed.", name);
+            }
+        });
+
+        return Task.CompletedTask;
     }
 }
