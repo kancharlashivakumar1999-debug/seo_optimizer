@@ -109,4 +109,16 @@ public class PowerFlowController : ControllerBase
         _logger.LogInformation("PowerFlow: SaveRun requested");
         return await _dashboardController.SaveRun(runPayload, ct);
     }
+
+    [HttpGet("audit-logs")]
+    public async Task<IActionResult> GetMethodAuditLogs(
+        [FromQuery] Guid? runId = null,
+        [FromQuery] Guid? traceId = null,
+        [FromQuery] string? methodName = null,
+        [FromQuery] int limit = 200,
+        CancellationToken ct = default)
+    {
+        _logger.LogInformation("PowerFlow: GetMethodAuditLogs requested for runId {RunId}, method {Method}", runId, methodName);
+        return await _dashboardController.GetMethodAuditLogs(runId, traceId, methodName, limit, ct);
+    }
 }

@@ -134,3 +134,23 @@ public sealed class GapAnalysisResultEntity
     public string CreatedBy { get; set; } = "System";
     public bool IsActive { get; set; } = true;
 }
+
+public sealed class MethodAuditLogEntity
+{
+    public Guid LogId { get; set; }
+    public Guid TraceId { get; set; }
+    public string? CorrelationId { get; set; }
+    public string ControllerName { get; set; } = string.Empty;
+    public string MethodName { get; set; } = string.Empty;
+    public int StepOrder { get; set; } = 1;
+    public string StepName { get; set; } = string.Empty;
+    public string StepStatus { get; set; } = "Started";
+    public string LogLevel { get; set; } = "Information";
+    public Guid? TaskId { get; set; }
+    public Guid? RunId { get; set; }
+    public long? DurationMs { get; set; }
+    public string AccuracyMetricsJson { get; set; } = "{}";
+    public string? Message { get; set; }
+    public string? ErrorDetails { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

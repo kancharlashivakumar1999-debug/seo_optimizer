@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
@@ -22,6 +23,7 @@ public class DashboardController : Controller
     private readonly IRagAnalysisService _ragAnalysisService;
     private readonly ILogger<DashboardController> _logger;
     private readonly ITaskWebhookService _webhook;
+    private readonly IMethodAuditLogger _methodAudit;
 
     /// <summary>Run IDs whose analysis is currently executing (guards against duplicate StartAnalyzing calls).</summary>
     private static readonly ConcurrentDictionary<Guid, byte> AnalysesInFlight = new();
@@ -34,9 +36,11 @@ public class DashboardController : Controller
         ISeoAuditRepository auditRepository,
         IRagAnalysisService ragAnalysisService,
         ILogger<DashboardController> logger,
-        ITaskWebhookService webhook)
+        ITaskWebhookService webhook,
+        IMethodAuditLogger methodAudit)
     {
         _webhook = webhook;
+        _methodAudit = methodAudit;
         _serpService = serpService;
         _scraperService = scraperService;
         _chunkingService = chunkingService;
@@ -630,37 +634,118 @@ public class DashboardController : Controller
     [HttpPost]
     public async Task<IActionResult> StartAnalyzing([FromBody] RagInputDto ragInput, CancellationToken ct)
     {
+        Guid? dedupRunId = ragInput != null && Guid.TryParse(ragInput.RunId, out var rid) && rid != Guid.Empty ? rid : null;
+        Guid? initialTaskId = ragInput != null && Guid.TryParse(ragInput.TaskId, out var tid) && tid != Guid.Empty ? tid : null;
+        string? correlationId = HttpContext?.Response.Headers["X-Correlation-ID"].FirstOrDefault()
+            ?? HttpContext?.Request.Headers["X-Correlation-ID"].FirstOrDefault()
+            ?? HttpContext?.TraceIdentifier;
+
+        var trace = _methodAudit.StartTrace(
+            nameof(DashboardController),
+            nameof(StartAnalyzing),
+            correlationId,
+            initialTaskId,
+            dedupRunId);
+
         if (ragInput == null || string.IsNullOrWhiteSpace(ragInput.Keyword))
         {
+            await _methodAudit.LogStepAsync(
+                trace,
+                "ValidatePayload",
+                "Failed",
+                "StartAnalyzing rejected request: missing payload or empty keyword.",
+                new { hasPayload = ragInput != null, keyword = ragInput?.Keyword },
+                ct: ct);
             return BadRequest(new { message = "Valid RAG Input payload is required." });
         }
+
+        await _methodAudit.LogStepAsync(
+            trace,
+            "ValidatePayload",
+            "Success",
+            "Validated StartAnalyzing RAG input payload.",
+            new
+            {
+                keyword = ragInput.Keyword,
+                location = ragInput.Location,
+                targetWebsite = ragInput.TargetWebsite,
+                ownRankPosition = ragInput.OwnRankPosition,
+                topCompetitorsCount = ragInput.TopCompetitors?.Count ?? 0,
+                ingestedChunksCount = ragInput.IngestedChunks?.Count ?? 0,
+                peopleAlsoAskCount = ragInput.PeopleAlsoAsk?.Count ?? 0
+            },
+            ct: ct);
 
         _logger.LogInformation("Starting Principal SEO RAG analysis for keyword: {Keyword}, Target Site: {Site}", ragInput.Keyword, ragInput.TargetWebsite);
 
         // Ignore repeat requests for the same run (e.g. analysis already started in the app, then approved by email).
-        Guid? dedupRunId = Guid.TryParse(ragInput.RunId, out var rid) && rid != Guid.Empty ? rid : null;
         if (dedupRunId.HasValue)
         {
+            var checkSw = Stopwatch.StartNew();
             var existing = await _auditRepository.GetGapAnalysisByRunIdAsync(dedupRunId.Value, ct);
+            checkSw.Stop();
+
             if (existing != null)
             {
                 _logger.LogInformation("Analysis for run {RunId} already exists; ignoring repeat StartAnalyzing request.", dedupRunId);
                 SeoAnalysisOutputDto? cached = null;
-                try { cached = JsonSerializer.Deserialize<SeoAnalysisOutputDto>(existing.RawResponse ?? "null"); }
-                catch (JsonException ex) { _logger.LogWarning(ex, "Stored analysis for run {RunId} could not be parsed", dedupRunId); }
-                return Ok(new { success = true, alreadyAnalyzed = true, analysis = cached });
+                bool cachedParsed = false;
+                try
+                {
+                    cached = JsonSerializer.Deserialize<SeoAnalysisOutputDto>(existing.RawResponse ?? "null");
+                    cachedParsed = cached != null;
+                }
+                catch (JsonException ex)
+                {
+                    _logger.LogWarning(ex, "Stored analysis for run {RunId} could not be parsed", dedupRunId);
+                }
+
+                await _methodAudit.LogStepAsync(
+                    trace,
+                    "CheckExistingAnalysis",
+                    "Skipped",
+                    $"Gap analysis already exists for RunId {dedupRunId.Value}; returned cached result.",
+                    new { runId = dedupRunId.Value, alreadyAnalyzed = true, cachedParsed },
+                    durationMs: checkSw.ElapsedMilliseconds,
+                    ct: ct);
+
+                return Ok(new { success = true, alreadyAnalyzed = true, analysis = cached, traceId = trace.TraceId });
             }
+
+            await _methodAudit.LogStepAsync(
+                trace,
+                "CheckExistingAnalysis",
+                "Success",
+                $"Verified no existing gap analysis exists for RunId {dedupRunId.Value}.",
+                new { runId = dedupRunId.Value, alreadyAnalyzed = false },
+                durationMs: checkSw.ElapsedMilliseconds,
+                ct: ct);
 
             if (!AnalysesInFlight.TryAdd(dedupRunId.Value, 0))
             {
                 _logger.LogInformation("Analysis for run {RunId} is already running; ignoring duplicate request.", dedupRunId);
-                return Ok(new { success = true, inProgress = true, analysis = (SeoAnalysisOutputDto?)null });
+                await _methodAudit.LogStepAsync(
+                    trace,
+                    "AcquireInFlightLock",
+                    "Warning",
+                    $"Duplicate StartAnalyzing request detected while RunId {dedupRunId.Value} is already in flight.",
+                    new { runId = dedupRunId.Value, lockAcquired = false, inProgress = true },
+                    ct: ct);
+                return Ok(new { success = true, inProgress = true, analysis = (SeoAnalysisOutputDto?)null, traceId = trace.TraceId });
             }
+
+            await _methodAudit.LogStepAsync(
+                trace,
+                "AcquireInFlightLock",
+                "Success",
+                $"Acquired in-flight execution lock for RunId {dedupRunId.Value}.",
+                new { runId = dedupRunId.Value, lockAcquired = true },
+                ct: ct);
         }
 
         try
         {
-            return await ExecuteAnalysisAsync(ragInput, ct);
+            return await ExecuteAnalysisAsync(ragInput, trace, ct);
         }
         finally
         {
@@ -668,15 +753,46 @@ public class DashboardController : Controller
         }
     }
 
-    private async Task<IActionResult> ExecuteAnalysisAsync(RagInputDto ragInput, CancellationToken ct)
+    private async Task<IActionResult> ExecuteAnalysisAsync(RagInputDto ragInput, MethodAuditTrace trace, CancellationToken ct)
     {
         SeoAnalysisOutputDto analysisResult;
+        var ragSw = Stopwatch.StartNew();
         try
         {
             analysisResult = await _ragAnalysisService.RunCompetitiveAnalysisAsync(ragInput, ct);
+            ragSw.Stop();
+
+            await _methodAudit.LogStepAsync(
+                trace,
+                "RunCompetitiveAnalysis",
+                "Success",
+                "Completed RAG competitive analysis generation.",
+                new
+                {
+                    baselinePosition = analysisResult.RankPrediction?.BaselinePosition,
+                    projectedPosition = analysisResult.RankPrediction?.ProjectedPosition,
+                    confidenceScore = analysisResult.RankPrediction?.ConfidenceScore,
+                    intentFit = analysisResult.TargetAnalysis?.CurrentIntentFit,
+                    competitorsAnalyzed = analysisResult.CompetitorDeepDive.Count,
+                    drawbacksCount = analysisResult.GapAnalysis?.OurMajorDrawbacks?.Count ?? 0,
+                    actionPlanCount = analysisResult.RecommendedModifications?.ActionPlan?.Count ?? 0
+                },
+                durationMs: ragSw.ElapsedMilliseconds,
+                ct: ct);
         }
         catch (Exception ex)
         {
+            ragSw.Stop();
+            await _methodAudit.LogStepAsync(
+                trace,
+                "RunCompetitiveAnalysis",
+                "Failed",
+                $"RAG competitive analysis failed: {ex.Message}",
+                new { keyword = ragInput.Keyword, targetWebsite = ragInput.TargetWebsite },
+                exception: ex,
+                durationMs: ragSw.ElapsedMilliseconds,
+                ct: ct);
+
             var failedInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
             await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
             {
@@ -693,8 +809,10 @@ public class DashboardController : Controller
         }
 
         // Persist structured Gap Analysis result into PostgreSQL linked to run_id
+        var dbSw = Stopwatch.StartNew();
         try
         {
+            bool runIdGenerated = false;
             Guid runId = Guid.Empty;
             if (!string.IsNullOrWhiteSpace(ragInput.RunId) && Guid.TryParse(ragInput.RunId, out var parsedRunId))
             {
@@ -703,8 +821,10 @@ public class DashboardController : Controller
             else
             {
                 runId = DbConstants.NewUuidV7();
+                runIdGenerated = true;
             }
 
+            bool taskIdMatchedFromDb = false;
             Guid taskId = Guid.Empty;
             if (!string.IsNullOrWhiteSpace(ragInput.TaskId) && Guid.TryParse(ragInput.TaskId, out var parsedTaskId))
             {
@@ -715,8 +835,20 @@ public class DashboardController : Controller
                 var allTasks = await _auditRepository.GetAllTasksAsync(ct);
                 var matched = allTasks.FirstOrDefault(t =>
                     t.TargetWebsite.Contains(ragInput.TargetWebsite, StringComparison.OrdinalIgnoreCase));
+                taskIdMatchedFromDb = matched != null;
                 taskId = matched?.TaskId ?? DbConstants.NewUuidV7();
             }
+
+            trace.RunId = runId;
+            trace.TaskId = taskId;
+
+            await _methodAudit.LogStepAsync(
+                trace,
+                "ResolveIds",
+                "Success",
+                $"Resolved RunId ({runId}) and TaskId ({taskId}) for persistence.",
+                new { runId, taskId, runIdGenerated, taskIdMatchedFromDb },
+                ct: ct);
 
             var gapEntity = new GapAnalysisResultEntity
             {
@@ -740,14 +872,43 @@ public class DashboardController : Controller
             };
 
             await _auditRepository.SaveGapAnalysisResultAsync(gapEntity, ct);
+            dbSw.Stop();
             _logger.LogInformation("Successfully saved gap analysis result to PostgreSQL for RunId: {RunId}, TaskId: {TaskId}", runId, taskId);
+
+            await _methodAudit.LogStepAsync(
+                trace,
+                "PersistGapAnalysis",
+                "Success",
+                $"Persisted gap analysis result ({gapEntity.ResultId}) to PostgreSQL.",
+                new
+                {
+                    resultId = gapEntity.ResultId,
+                    runId,
+                    taskId,
+                    llmModel = gapEntity.LlmModel,
+                    rawPromptLength = gapEntity.RawPrompt?.Length ?? 0,
+                    rawResponseLength = gapEntity.RawResponse?.Length ?? 0
+                },
+                durationMs: dbSw.ElapsedMilliseconds,
+                ct: ct);
         }
         catch (Exception ex)
         {
+            dbSw.Stop();
             _logger.LogError(ex, "Failed to persist gap analysis to PostgreSQL for run {RunId}", ragInput.RunId);
+            await _methodAudit.LogStepAsync(
+                trace,
+                "PersistGapAnalysis",
+                "Failed",
+                $"Failed to persist gap analysis result to PostgreSQL: {ex.Message}",
+                new { runId = ragInput.RunId, taskId = ragInput.TaskId },
+                exception: ex,
+                durationMs: dbSw.ElapsedMilliseconds,
+                ct: ct);
             throw new InvalidOperationException($"Unable to save RAG analysis output into database: {ex.Message}", ex);
         }
 
+        var hookSw = Stopwatch.StartNew();
         var doneInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
         await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
         {
@@ -760,12 +921,50 @@ public class DashboardController : Controller
             Success = true,
             Analysis = BuildAnalysisSummary(analysisResult)
         }, ct);
+        hookSw.Stop();
+
+        await _methodAudit.LogStepAsync(
+            trace,
+            "SendCompletionWebhook",
+            "Success",
+            "Dispatched analysis completion webhook notification.",
+            new { taskName = doneInfo.Name, hasUserEmail = !string.IsNullOrWhiteSpace(doneInfo.Email) },
+            durationMs: hookSw.ElapsedMilliseconds,
+            ct: ct);
+
+        await _methodAudit.LogStepAsync(
+            trace,
+            "CompleteStartAnalyzing",
+            "Success",
+            "StartAnalyzing workflow finished successfully.",
+            new
+            {
+                totalElapsedMs = trace.TotalElapsedMs,
+                baselinePosition = analysisResult.RankPrediction?.BaselinePosition,
+                projectedPosition = analysisResult.RankPrediction?.ProjectedPosition,
+                confidenceScore = analysisResult.RankPrediction?.ConfidenceScore
+            },
+            durationMs: trace.TotalElapsedMs,
+            ct: ct);
 
         return Ok(new
         {
             success = true,
+            traceId = trace.TraceId,
             analysis = analysisResult
         });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetMethodAuditLogs(
+        [FromQuery] Guid? runId = null,
+        [FromQuery] Guid? traceId = null,
+        [FromQuery] string? methodName = null,
+        [FromQuery] int limit = 200,
+        CancellationToken ct = default)
+    {
+        var logs = await _auditRepository.GetMethodAuditLogsAsync(runId, traceId, methodName, limit, ct);
+        return Ok(new { success = true, count = logs.Count(), logs });
     }
 
     [HttpGet]
