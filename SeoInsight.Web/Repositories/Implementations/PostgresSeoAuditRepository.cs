@@ -349,6 +349,52 @@ public sealed class PostgresSeoAuditRepository : ISeoAuditRepository, ITaskRepos
             new CommandDefinition(SqlQueries.GetSerpDebugLogsByRunId, new { RunId = runId }, cancellationToken: ct));
     }
 
+    // --- Method Audit Logs ---
+    public async Task SaveMethodAuditLogAsync(MethodAuditLogEntity log, CancellationToken ct = default)
+    {
+        if (log.LogId == Guid.Empty)
+        {
+            log.LogId = DbConstants.NewUuidV7();
+        }
+
+        using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(SqlQueries.InsertMethodAuditLog, log, cancellationToken: ct));
+    }
+
+    public async Task<IEnumerable<MethodAuditLogEntity>> GetMethodAuditLogsAsync(
+        Guid? runId = null,
+        Guid? traceId = null,
+        string? methodName = null,
+        int limit = 200,
+        CancellationToken ct = default)
+    {
+        using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryAsync<MethodAuditLogEntity>(
+            new CommandDefinition(
+                SqlQueries.GetMethodAuditLogsFiltered,
+                new { RunId = runId, TraceId = traceId, MethodName = methodName, Limit = Math.Clamp(limit, 1, 1000) },
+                cancellationToken: ct));
+    }
+
+    // --- Dashboard Settings ---
+    public async Task<Dictionary<string, string>> GetDashboardSettingsAsync(CancellationToken ct = default)
+    {
+        using var conn = _connectionFactory.CreateConnection();
+        var rows = await conn.QueryAsync<DashboardSettingEntity>(
+            new CommandDefinition(SqlQueries.GetDashboardSettings, cancellationToken: ct));
+
+        return rows.ToDictionary(r => r.SettingKey, r => r.SettingValue, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task SaveDashboardSettingAsync(string key, string value, string? description = null, CancellationToken ct = default)
+    {
+        using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(
+            SqlQueries.UpsertDashboardSetting,
+            new { SettingKey = key, SettingValue = value, Description = description, UpdatedBy = "System" },
+            cancellationToken: ct));
+    }
+
     public async Task<RunReport?> GetReportByIdAsync(string id, CancellationToken ct = default)
     {
         var all = await GetAllReportsAsync(ct);

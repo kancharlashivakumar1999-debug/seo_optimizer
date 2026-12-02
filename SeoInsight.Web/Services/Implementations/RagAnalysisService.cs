@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
@@ -12,15 +13,18 @@ public sealed class RagAnalysisService : IRagAnalysisService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IOptionsMonitor<GoogleGeminiOptions> _geminiOptions;
     private readonly ILogger<RagAnalysisService> _logger;
+    private readonly IMethodAuditLogger? _methodAudit;
 
     public RagAnalysisService(
         IHttpClientFactory httpClientFactory,
         IOptionsMonitor<GoogleGeminiOptions> geminiOptions,
-        ILogger<RagAnalysisService> logger)
+        ILogger<RagAnalysisService> logger,
+        IMethodAuditLogger? methodAudit = null)
     {
         _httpClientFactory = httpClientFactory;
         _geminiOptions = geminiOptions;
         _logger = logger;
+        _methodAudit = methodAudit;
     }
 
     public async Task<SeoAnalysisOutputDto> RunCompetitiveAnalysisAsync(RagInputDto ragInput, CancellationToken ct = default)
@@ -28,14 +32,40 @@ public sealed class RagAnalysisService : IRagAnalysisService
         var opt = _geminiOptions.CurrentValue;
 
         // Construct Prompt from live RAG input using Top 5 Competitors
+        var promptSw = Stopwatch.StartNew();
         var prompt = BuildPrompt(ragInput);
+        promptSw.Stop();
+
+        if (_methodAudit != null)
+        {
+            await _methodAudit.LogActiveStepAsync(
+                "BuildPrompt",
+                "Success",
+                "Built SEO RAG prompt from target site, SERP competitors, and ingested chunks.",
+                new
+                {
+                    promptLength = prompt.Length,
+                    ownChunksCount = ragInput.IngestedChunks.Count(c => c.Source == "own"),
+                    competitorChunksCount = ragInput.IngestedChunks.Count(c => c.Source != "own"),
+                    topCompetitorsCount = ragInput.TopCompetitors?.Count ?? 0,
+                    paaCount = ragInput.PeopleAlsoAsk?.Count ?? 0,
+                    ownRankPosition = ragInput.OwnRankPosition
+                },
+                durationMs: promptSw.ElapsedMilliseconds,
+                ct: ct);
+        }
 
         if (string.IsNullOrWhiteSpace(opt.ApiKey))
         {
             _logger.LogInformation("Google Gemini API Key not configured. Generating realistic grounded analysis based on empirical RAG input.");
-            return GenerateGroundedFallback(ragInput);
+            return await ReturnGroundedFallbackAsync(
+                ragInput, opt.ChatModel, apiKeyConfigured: false, httpStatusCode: null,
+                responseLength: 0, fallbackReason: "MissingApiKey",
+                "Google Gemini API key not configured; used empirical grounded fallback.",
+                ct: ct);
         }
 
+        var apiSw = Stopwatch.StartNew();
         try
         {
             var client = _httpClientFactory.CreateClient("GoogleGeminiClient");
@@ -73,12 +103,17 @@ public sealed class RagAnalysisService : IRagAnalysisService
             _logger.LogInformation("Executing Google Gemini API call ({Model}) for Principal SEO analysis...", modelName);
 
             var response = await client.PostAsync(requestUrl, content, ct);
+            apiSw.Stop();
 
             if (!response.IsSuccessStatusCode)
             {
                 var err = await response.Content.ReadAsStringAsync(ct);
                 _logger.LogWarning("Google Gemini API returned status {StatusCode}: {Error}. Falling back to grounded empirical analysis.", response.StatusCode, err);
-                return GenerateGroundedFallback(ragInput);
+                return await ReturnGroundedFallbackAsync(
+                    ragInput, modelName, apiKeyConfigured: true, httpStatusCode: (int)response.StatusCode,
+                    responseLength: err?.Length ?? 0, fallbackReason: $"HttpStatus_{(int)response.StatusCode}",
+                    $"Google Gemini API returned HTTP {(int)response.StatusCode}; used empirical grounded fallback.",
+                    durationMs: apiSw.ElapsedMilliseconds, ct: ct);
             }
 
             var responseJson = await response.Content.ReadAsStringAsync(ct);
@@ -106,20 +141,89 @@ public sealed class RagAnalysisService : IRagAnalysisService
                         if (parsedResult != null)
                         {
                             _logger.LogInformation("Successfully parsed Google Gemini SEO analysis output.");
+                            if (_methodAudit != null)
+                            {
+                                await _methodAudit.LogActiveStepAsync(
+                                    "GeminiApiCall",
+                                    "Success",
+                                    $"Google Gemini ({modelName}) returned valid structured SEO analysis.",
+                                    BuildAccuracySummary(modelName, apiKeyConfigured: true, httpStatusCode: (int)response.StatusCode, responseLength: responseJson.Length, usedFallback: false, fallbackReason: null, parsedResult),
+                                    durationMs: apiSw.ElapsedMilliseconds,
+                                    ct: ct);
+                            }
                             return parsedResult;
                         }
                     }
                 }
             }
 
-            return GenerateGroundedFallback(ragInput);
+            return await ReturnGroundedFallbackAsync(
+                ragInput, modelName, apiKeyConfigured: true, httpStatusCode: (int)response.StatusCode,
+                responseLength: responseJson.Length, fallbackReason: "UnparseableLlmResponse",
+                "Google Gemini response lacked parseable analysis payload; used empirical grounded fallback.",
+                durationMs: apiSw.ElapsedMilliseconds, ct: ct);
         }
         catch (Exception ex)
         {
+            apiSw.Stop();
             _logger.LogWarning(ex, "Google Gemini API call failed. Returning grounded empirical analysis.");
-            return GenerateGroundedFallback(ragInput);
+            return await ReturnGroundedFallbackAsync(
+                ragInput, opt.ChatModel, apiKeyConfigured: true, httpStatusCode: null,
+                responseLength: 0, fallbackReason: ex.GetType().Name,
+                $"Google Gemini API call threw {ex.GetType().Name}; used empirical grounded fallback.",
+                exception: ex, durationMs: apiSw.ElapsedMilliseconds, ct: ct);
         }
     }
+
+    private async Task<SeoAnalysisOutputDto> ReturnGroundedFallbackAsync(
+        RagInputDto ragInput,
+        string modelName,
+        bool apiKeyConfigured,
+        int? httpStatusCode,
+        int responseLength,
+        string fallbackReason,
+        string auditMessage,
+        Exception? exception = null,
+        long? durationMs = null,
+        CancellationToken ct = default)
+    {
+        var fallback = GenerateGroundedFallback(ragInput);
+        if (_methodAudit != null)
+        {
+            await _methodAudit.LogActiveStepAsync(
+                "GeminiApiCall",
+                "Warning",
+                auditMessage,
+                BuildAccuracySummary(modelName, apiKeyConfigured, httpStatusCode, responseLength, usedFallback: true, fallbackReason, fallback),
+                exception: exception,
+                durationMs: durationMs,
+                ct: ct);
+        }
+        return fallback;
+    }
+
+    private static object BuildAccuracySummary(
+        string modelName,
+        bool apiKeyConfigured,
+        int? httpStatusCode,
+        int responseLength,
+        bool usedFallback,
+        string? fallbackReason,
+        SeoAnalysisOutputDto output) => new
+        {
+            model = modelName,
+            apiKeyConfigured,
+            httpStatusCode,
+            responseLength,
+            usedFallback,
+            fallbackReason,
+            baselinePosition = output.RankPrediction?.BaselinePosition,
+            projectedPosition = output.RankPrediction?.ProjectedPosition,
+            confidenceScore = output.RankPrediction?.ConfidenceScore,
+            intentFit = output.TargetAnalysis?.CurrentIntentFit,
+            competitorDeepDiveCount = output.CompetitorDeepDive.Count,
+            actionPlanCount = output.RecommendedModifications?.ActionPlan?.Count ?? 0
+        };
 
   
 public static string BuildPrompt(RagInputDto ragInput)

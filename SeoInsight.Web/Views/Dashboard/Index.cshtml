@@ -224,6 +224,29 @@
     </div>
   </div>
 </div>
+
+<!-- Dashboard Settings modal -->
+<div class="scrim" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="smTitle">
+  <div class="modal" style="max-width:460px;">
+    <div class="modal-h">
+      <h3 id="smTitle" style="display:flex;align-items:center;gap:8px;"><i class="ti ti-settings"></i> Dashboard settings</h3>
+      <button class="modal-close-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-b">
+      <div class="field">
+        <label for="fDashboardAnalyzeCount">Dashboard analyze (No. of latest tasks)</label>
+        <input id="fDashboardAnalyzeCount" type="number" min="1" max="50" value="6" placeholder="e.g. 6">
+        <span class="hint">Displays the latest N tasks (ordered by created date) in the Average rank by run chart and Tasks overview.</span>
+      </div>
+    </div>
+    <div class="modal-f">
+      <button class="btn" data-close>Cancel</button>
+      <button class="btn primary" id="saveSettings"><i class="ti ti-device-floppy"></i> Save settings</button>
+    </div>
+  </div>
+</div>
 }
 
 @section Scripts {
@@ -279,10 +302,16 @@ window.fetch = async function(...args) {
 let tasks = [];
 let dashboardMetrics = null;
 let biggestMoves = [];
+let dashboardAnalyzeCount = 6;
 let currentRagInputs = {};
 let currentAnalyses = {};
 let activeChart = null;
 let chartFocusIndex = null;
+
+function getConfiguredDashboardTasks(){
+  const limit = Number(dashboardAnalyzeCount) > 0 ? Number(dashboardAnalyzeCount) : 6;
+  return tasks.slice(0, limit);
+}
 
 const THEME_COLORS = ['#2a78d6', '#eb6834', '#199e70', '#c98500', '#827dbd', '#d55181', '#3bbd8c', '#5598e7'];
 const DASH_PATTERNS = [[], [6, 4], [2, 3], [10, 3, 2, 3], [4, 4], [8, 4], [3, 3], []];
@@ -295,6 +324,9 @@ async function syncFromDb(){
       if(data.success) {
         dashboardMetrics = data.metrics || null;
         biggestMoves = data.biggestMoves || [];
+        if(data.settings && Number(data.settings.dashboardAnalyzeCount) > 0) {
+          dashboardAnalyzeCount = Number(data.settings.dashboardAnalyzeCount);
+        }
 
         if(data.tasks && data.tasks.length) {
           tasks = data.tasks.map((t, idx) => {
@@ -368,8 +400,8 @@ async function removeTask(id){
 
 function setStatus(){
   const s1 = $("#storeStatus"), s2 = $("#engineStatus");
-  if(s1) s1.innerHTML = '<i class="ti ti-database" style="color:var(--up);margin-right:6px"></i>PostgreSQL';
-  if(s2) s2.innerHTML = '<i class="ti ti-sparkles" style="color:var(--up);margin-right:6px"></i>SERP + Gemini';
+  // if(s1) s1.innerHTML = '<i class="ti ti-database" style="color:var(--up);margin-right:6px"></i>PostgreSQL';
+  // if(s2) s2.innerHTML = '<i class="ti ti-sparkles" style="color:var(--up);margin-right:6px"></i>SERP + Gemini';
 }
 
 function fmtRank(r){
@@ -845,7 +877,7 @@ function initDashboardChart(){
 
   // Always show a 6-run window on X-axis: Run 1 to Run 6
   const labels = ['Run 1', 'Run 2', 'Run 3', 'Run 4', 'Run 5', 'Run 6'];
-  const chartTasks = tasks.filter(t => t.recentRanks && t.recentRanks.length > 0);
+  const chartTasks = getConfiguredDashboardTasks().filter(t => t.recentRanks && t.recentRanks.length > 0);
 
   const datasets = chartTasks.map((t, idx) => {
     // If runs exceed 6, slice the last 6 runs (e.g. 7 runs -> runs 2..7)
@@ -937,12 +969,13 @@ function renderTaskOverviewRows(){
   const tb = $("#taskOverviewTbody");
   if(!tb) return;
 
-  if(!tasks.length) {
+  const configuredTasks = getConfiguredDashboardTasks();
+  if(!configuredTasks.length) {
     tb.innerHTML = `<tr><td colspan="6" class="c-lbl" style="text-align:center;padding:24px;">No ranking tasks found. Click "New task" to begin.</td></tr>`;
     return;
   }
 
-  tb.innerHTML = tasks.map((t, idx) => {
+  tb.innerHTML = configuredTasks.map((t, idx) => {
     let ranks = t.recentRanks && t.recentRanks.length ? [...t.recentRanks] : (t.latestRank ? [t.latestRank] : []);
     if (ranks.length > 6) {
       ranks = ranks.slice(ranks.length - 6);
@@ -1857,8 +1890,64 @@ if(themeBtn) {
   };
 }
 
+async function openSettingsModal(){
+  $("#fDashboardAnalyzeCount").value = dashboardAnalyzeCount;
+  $("#settingsModal").classList.add("open");
+  try {
+    const res = await fetch("/Dashboard/GetSettings");
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && Number(data.dashboardAnalyzeCount) > 0) {
+        dashboardAnalyzeCount = Number(data.dashboardAnalyzeCount);
+        $("#fDashboardAnalyzeCount").value = dashboardAnalyzeCount;
+      }
+    }
+  } catch (e) {
+    console.warn("Settings load warning:", e);
+  }
+}
+
+const settingsBtn = $("#settingsBtn");
+if (settingsBtn) settingsBtn.onclick = openSettingsModal;
+const settingsBtnM = $("#settingsBtnM");
+if (settingsBtnM) settingsBtnM.onclick = openSettingsModal;
+
+const saveSettingsBtn = $("#saveSettings");
+if (saveSettingsBtn) {
+  saveSettingsBtn.onclick = async () => {
+    const val = parseInt($("#fDashboardAnalyzeCount").value, 10);
+    if (isNaN(val) || val < 1 || val > 50) {
+      toast("Enter a value between 1 and 50", true);
+      return $("#fDashboardAnalyzeCount").focus();
+    }
+    try {
+      saveSettingsBtn.disabled = true;
+      const res = await fetch("/Dashboard/SaveSettings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dashboardAnalyzeCount: val })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast(data.message || "Failed to save settings", true);
+        return;
+      }
+      dashboardAnalyzeCount = Number(data.dashboardAnalyzeCount);
+      closeModals();
+      toast("Settings saved");
+      if (location.hash === "" || location.hash === "#dashboard") {
+        renderDashboard();
+      }
+    } catch (e) {
+      toast("Failed to save settings: " + e.message, true);
+    } finally {
+      saveSettingsBtn.disabled = false;
+    }
+  };
+}
+
 // Initial boot
-setStatus();
+// setStatus();
 syncFromDb().then(() => route());
 })();
 </script>

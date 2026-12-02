@@ -442,6 +442,62 @@ public static class SqlQueries
         WHERE run_id = @RunId
         ORDER BY created_at ASC;";
 
+    // --- Method Audit Logs ---
+    public const string InsertMethodAuditLog = @"
+        INSERT INTO method_audit_logs (
+            log_id, trace_id, correlation_id, controller_name, method_name,
+            step_order, step_name, step_status, log_level, task_id, run_id,
+            duration_ms, accuracy_metrics, message, error_details, created_at
+        ) VALUES (
+            @LogId, @TraceId, @CorrelationId, @ControllerName, @MethodName,
+            @StepOrder, @StepName, @StepStatus, @LogLevel, @TaskId, @RunId,
+            @DurationMs, @AccuracyMetricsJson::jsonb, @Message, @ErrorDetails, @CreatedAt
+        );";
+
+    public const string GetMethodAuditLogsFiltered = @"
+        SELECT
+            log_id AS LogId,
+            trace_id AS TraceId,
+            correlation_id AS CorrelationId,
+            controller_name AS ControllerName,
+            method_name AS MethodName,
+            step_order AS StepOrder,
+            step_name AS StepName,
+            step_status AS StepStatus,
+            log_level AS LogLevel,
+            task_id AS TaskId,
+            run_id AS RunId,
+            duration_ms AS DurationMs,
+            accuracy_metrics::text AS AccuracyMetricsJson,
+            message AS Message,
+            error_details AS ErrorDetails,
+            created_at AS CreatedAt
+        FROM method_audit_logs
+        WHERE (@RunId IS NULL OR run_id = @RunId)
+          AND (@TraceId IS NULL OR trace_id = @TraceId)
+          AND (@MethodName IS NULL OR method_name = @MethodName)
+        ORDER BY created_at DESC, step_order ASC
+        LIMIT @Limit;";
+
+    // --- Dashboard Settings ---
+    public const string GetDashboardSettings = @"
+        SELECT
+            setting_key AS SettingKey,
+            setting_value AS SettingValue,
+            description AS Description,
+            updated_at AS UpdatedAt,
+            updated_by AS UpdatedBy
+        FROM dashboard_settings;";
+
+    public const string UpsertDashboardSetting = @"
+        INSERT INTO dashboard_settings (setting_key, setting_value, description, updated_at, updated_by)
+        VALUES (@SettingKey, @SettingValue, @Description, clock_timestamp(), @UpdatedBy)
+        ON CONFLICT (setting_key) DO UPDATE SET
+            setting_value = EXCLUDED.setting_value,
+            description = COALESCE(EXCLUDED.description, dashboard_settings.description),
+            updated_at = clock_timestamp(),
+            updated_by = EXCLUDED.updated_by;";
+
     public const string GetRecentRanksForAllTasks = @"
         SELECT 
             task_id AS TaskId,

@@ -276,3 +276,59 @@ CREATE INDEX idx_recommendations_gin ON gap_analysis_results USING GIN (recommen
 
 -- Action Items
 CREATE INDEX idx_action_items_run_pri ON action_items (run_id, priority ASC) WHERE is_completed = FALSE;
+
+-- ----------------------------------------------------------------------------
+-- 9. METHOD AUDIT LOGS TABLE (Step-by-step Execution & Accuracy Audit Trail)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS method_audit_logs (
+    log_id UUID PRIMARY KEY DEFAULT generate_uuid_v7(),
+    trace_id UUID NOT NULL,
+    correlation_id VARCHAR(100),
+    controller_name VARCHAR(150) NOT NULL,
+    method_name VARCHAR(150) NOT NULL,
+    step_order INT NOT NULL DEFAULT 1,
+    step_name VARCHAR(200) NOT NULL,
+    step_status VARCHAR(30) NOT NULL
+        CHECK (step_status IN ('Started', 'Success', 'Warning', 'Skipped', 'Failed')),
+    log_level VARCHAR(20) NOT NULL DEFAULT 'Information'
+        CHECK (log_level IN ('Information', 'Warning', 'Error')),
+    task_id UUID,
+    run_id UUID,
+    duration_ms BIGINT,
+    accuracy_metrics JSONB NOT NULL DEFAULT '{}'::jsonb,
+    message TEXT,
+    error_details TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE INDEX IF NOT EXISTS idx_method_audit_logs_trace
+    ON method_audit_logs (trace_id, step_order ASC);
+
+CREATE INDEX IF NOT EXISTS idx_method_audit_logs_method_created
+    ON method_audit_logs (method_name, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_method_audit_logs_run
+    ON method_audit_logs (run_id, step_order ASC)
+    WHERE run_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_method_audit_logs_status_level
+    ON method_audit_logs (step_status, log_level, created_at DESC);
+
+-- ----------------------------------------------------------------------------
+-- 10. DASHBOARD SETTINGS TABLE
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS dashboard_settings (
+    setting_key VARCHAR(100) PRIMARY KEY,
+    setting_value VARCHAR(500) NOT NULL,
+    description TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_by VARCHAR(100) DEFAULT 'System'
+);
+
+INSERT INTO dashboard_settings (setting_key, setting_value, description)
+VALUES (
+    'dashboard_analyze_count',
+    '6',
+    'Number of latest tasks/analyzers (ordered by created_at DESC) to display in Dashboard Average Rank chart and Tasks Overview.'
+)
+ON CONFLICT (setting_key) DO NOTHING;

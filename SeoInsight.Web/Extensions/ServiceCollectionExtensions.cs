@@ -135,6 +135,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<Infrastructure.Data.IDbConnectionFactory, Infrastructure.Data.NpgsqlConnectionFactory>();
         services.AddScoped<ISeoAuditRepository, PostgresSeoAuditRepository>();
         services.AddScoped<ITaskRepository, PostgresSeoAuditRepository>();
+        services.AddScoped<IMethodAuditLogger, MethodAuditLogger>();
 
         // Controllers for direct delegation / API
         services.AddScoped<Controllers.DashboardController>();
