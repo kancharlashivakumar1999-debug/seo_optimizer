@@ -1,6 +1,10 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using SeoInsight.Web.Models.Dtos;
+using SeoInsight.Web.Models.Options;
 
 namespace SeoInsight.Web.Controllers;
 
@@ -10,13 +14,16 @@ public class PowerFlowController : ControllerBase
 {
     private readonly DashboardController _dashboardController;
     private readonly ILogger<PowerFlowController> _logger;
+    private readonly string _scheduledFlowKey;
 
     public PowerFlowController(
         DashboardController dashboardController,
-        ILogger<PowerFlowController> logger)
+        ILogger<PowerFlowController> logger,
+        IOptions<TaskWebhookOptions> webhookOptions)
     {
         _dashboardController = dashboardController;
         _logger = logger;
+        _scheduledFlowKey = webhookOptions.Value.ScheduledFlowKey;
     }
 
     [HttpGet("dashboard-state")]
@@ -94,6 +101,29 @@ public class PowerFlowController : ControllerBase
     {
         _logger.LogInformation("PowerFlow: StartAnalyzing/StartAnalyzer requested for task {TaskId}", ragInput?.TaskId);
         return await _dashboardController.StartAnalyzing(ragInput!, ct);
+    }
+
+    [HttpPost("scheduled-run/{taskId:guid}")]
+    public async Task<IActionResult> RunScheduledTask(
+        Guid taskId,
+        [FromHeader(Name = "X-Scheduled-Flow-Key")] string? suppliedKey,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_scheduledFlowKey))
+        {
+            _logger.LogError("Scheduled task execution is disabled because TaskWebhook:ScheduledFlowKey is not configured.");
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { success = false, message = "Scheduled task execution is not configured." });
+        }
+
+        var expectedBytes = Encoding.UTF8.GetBytes(_scheduledFlowKey);
+        var suppliedBytes = Encoding.UTF8.GetBytes(suppliedKey ?? string.Empty);
+        if (expectedBytes.Length != suppliedBytes.Length || !CryptographicOperations.FixedTimeEquals(expectedBytes, suppliedBytes))
+        {
+            return Unauthorized();
+        }
+
+        _logger.LogInformation("PowerFlow: scheduled run requested for task {TaskId}", taskId);
+        return await _dashboardController.RunScheduledTask(taskId, ct);
     }
 
     [HttpGet("runs/{id:guid}")]
