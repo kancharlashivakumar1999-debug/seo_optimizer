@@ -229,7 +229,10 @@ public class DashboardController : Controller
     }
 
     [HttpPost]
-    public async Task<IActionResult> RunSerpAnalysis([FromBody] RunTaskRequest request, CancellationToken ct)
+    public Task<IActionResult> RunSerpAnalysis([FromBody] RunTaskRequest request, CancellationToken ct)
+        => RunSerpAnalysisCoreAsync(request, isScheduler: false, ct);
+
+    private async Task<IActionResult> RunSerpAnalysisCoreAsync(RunTaskRequest request, bool isScheduler, CancellationToken ct)
     {
         // Resolve single target keyword and location from request
         string kw = !string.IsNullOrWhiteSpace(request.Keyword) 
@@ -601,20 +604,23 @@ public class DashboardController : Controller
         // Save SERP Competitors linked to run_id
         await _auditRepository.SaveCompetitorsAsync(runId, taskId, competitorsToSave, ct);
 
-        // Notify the flow (SERP report + "Start Analyzing" approval). Sent for app-started and flow-started runs alike.
-        var taskInfo = await ResolveTaskInfoAsync(taskId.ToString(), report.TaskName, request.Email ?? string.Empty, ct);
-        await _webhook.SendAsync(new SerpCompletedWebhookPayload
+        if (!isScheduler)
         {
-            RunId = runId.ToString(),
-            TaskName = taskInfo.Name,
-            Website = request.Website,
-            Keyword = kw,
-            Location = loc,
-            CheckEngine = taskInfo.Engine,
-            UserEmail = taskInfo.Email,
-            CurrentPosition = rank,
-            RagInputs = allRagInputs
-        }, ct);
+            // Manual runs notify the existing Power Automate approval flow.
+            var taskInfo = await ResolveTaskInfoAsync(taskId.ToString(), report.TaskName, request.Email ?? string.Empty, ct);
+            await _webhook.SendAsync(new SerpCompletedWebhookPayload
+            {
+                RunId = runId.ToString(),
+                TaskName = taskInfo.Name,
+                Website = request.Website,
+                Keyword = kw,
+                Location = loc,
+                CheckEngine = taskInfo.Engine,
+                UserEmail = taskInfo.Email,
+                CurrentPosition = rank,
+                RagInputs = allRagInputs
+            }, ct);
+        }
 
         return Ok(new
         {
@@ -627,8 +633,94 @@ public class DashboardController : Controller
         });
     }
 
+    [NonAction]
+    public async Task<IActionResult> RunScheduledTask(Guid taskId, CancellationToken ct)
+    {
+        var task = await _auditRepository.GetTaskByIdAsync(taskId, ct);
+        if (task == null)
+        {
+            return NotFound(new { success = false, message = $"Task '{taskId}' was not found." });
+        }
+
+        if (!string.Equals(task.Status, "Active", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new { success = false, message = "Only active tasks can be run by the scheduler." });
+        }
+
+        if (string.IsNullOrWhiteSpace(task.TargetKeyword) || string.IsNullOrWhiteSpace(task.TargetLocation))
+        {
+            return BadRequest(new { success = false, message = "The task must have a target keyword and location." });
+        }
+
+        var runResult = await RunSerpAnalysisCoreAsync(new RunTaskRequest
+        {
+            TaskId = task.TaskId.ToString(),
+            TaskName = task.TaskName,
+            Website = task.TargetWebsite,
+            Email = task.TargetEmail,
+            Keyword = task.TargetKeyword,
+            Location = task.TargetLocation
+        }, isScheduler: true, ct);
+
+        if (runResult is not OkObjectResult runOk || runOk.Value == null)
+        {
+            return runResult;
+        }
+
+        var runData = JsonSerializer.SerializeToElement(runOk.Value);
+        if (!runData.TryGetProperty("ragInputs", out var ragInputsElement))
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "The SERP run did not return analysis input." });
+        }
+
+        var ragInputs = JsonSerializer.Deserialize<List<RagInputDto>>(
+            ragInputsElement.GetRawText(),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (ragInputs == null || ragInputs.Count == 0)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "The SERP run returned no analysis input." });
+        }
+
+        var analyses = new List<JsonElement>(ragInputs.Count);
+        foreach (var ragInput in ragInputs)
+        {
+            var analysisResult = await StartAnalyzingCoreAsync(ragInput, isScheduler: true, ct);
+            if (analysisResult is not OkObjectResult analysisOk || analysisOk.Value == null)
+            {
+                return analysisResult;
+            }
+
+            var analysisData = JsonSerializer.SerializeToElement(analysisOk.Value);
+            if (analysisData.TryGetProperty("inProgress", out var inProgress) && inProgress.ValueKind == JsonValueKind.True)
+            {
+                return Conflict(new { success = false, message = "Analysis is already in progress for this task run." });
+            }
+
+            if (analysisData.TryGetProperty("analysis", out var analysis))
+            {
+                analyses.Add(analysis.Clone());
+            }
+        }
+
+        var report = runData.TryGetProperty("report", out var reportElement) ? reportElement.Clone() : default;
+        var runId = runData.TryGetProperty("runId", out var runIdElement) ? runIdElement.GetString() : null;
+        return Ok(new
+        {
+            success = true,
+            taskId = task.TaskId,
+            taskName = task.TaskName,
+            targetEmail = task.TargetEmail,
+            runId,
+            report,
+            analyses
+        });
+    }
+
     [HttpPost]
-    public async Task<IActionResult> StartAnalyzing([FromBody] RagInputDto ragInput, CancellationToken ct)
+    public Task<IActionResult> StartAnalyzing([FromBody] RagInputDto ragInput, CancellationToken ct)
+        => StartAnalyzingCoreAsync(ragInput, isScheduler: false, ct);
+
+    private async Task<IActionResult> StartAnalyzingCoreAsync(RagInputDto ragInput, bool isScheduler, CancellationToken ct)
     {
         if (ragInput == null || string.IsNullOrWhiteSpace(ragInput.Keyword))
         {
@@ -660,7 +752,7 @@ public class DashboardController : Controller
 
         try
         {
-            return await ExecuteAnalysisAsync(ragInput, ct);
+            return await ExecuteAnalysisAsync(ragInput, isScheduler, ct);
         }
         finally
         {
@@ -668,7 +760,7 @@ public class DashboardController : Controller
         }
     }
 
-    private async Task<IActionResult> ExecuteAnalysisAsync(RagInputDto ragInput, CancellationToken ct)
+    private async Task<IActionResult> ExecuteAnalysisAsync(RagInputDto ragInput, bool isScheduler, CancellationToken ct)
     {
         SeoAnalysisOutputDto analysisResult;
         try
@@ -677,18 +769,21 @@ public class DashboardController : Controller
         }
         catch (Exception ex)
         {
-            var failedInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
-            await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
+            if (!isScheduler)
             {
-                RunId = ragInput.RunId ?? string.Empty,
-                TaskName = failedInfo.Name,
-                Website = ragInput.TargetWebsite,
-                Keyword = ragInput.Keyword,
-                Location = ragInput.Location,
-                UserEmail = failedInfo.Email,
-                Success = false,
-                Analysis = $"Analysis failed: {ex.Message}"
-            }, CancellationToken.None);
+                var failedInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
+                await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
+                {
+                    RunId = ragInput.RunId ?? string.Empty,
+                    TaskName = failedInfo.Name,
+                    Website = ragInput.TargetWebsite,
+                    Keyword = ragInput.Keyword,
+                    Location = ragInput.Location,
+                    UserEmail = failedInfo.Email,
+                    Success = false,
+                    Analysis = $"Analysis failed: {ex.Message}"
+                }, CancellationToken.None);
+            }
             throw;
         }
 
@@ -748,18 +843,21 @@ public class DashboardController : Controller
             throw new InvalidOperationException($"Unable to save RAG analysis output into database: {ex.Message}", ex);
         }
 
-        var doneInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
-        await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
+        if (!isScheduler)
         {
-            RunId = ragInput.RunId ?? string.Empty,
-            TaskName = doneInfo.Name,
-            Website = ragInput.TargetWebsite,
-            Keyword = ragInput.Keyword,
-            Location = ragInput.Location,
-            UserEmail = doneInfo.Email,
-            Success = true,
-            Analysis = BuildAnalysisSummary(analysisResult)
-        }, ct);
+            var doneInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
+            await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
+            {
+                RunId = ragInput.RunId ?? string.Empty,
+                TaskName = doneInfo.Name,
+                Website = ragInput.TargetWebsite,
+                Keyword = ragInput.Keyword,
+                Location = ragInput.Location,
+                UserEmail = doneInfo.Email,
+                Success = true,
+                Analysis = BuildAnalysisSummary(analysisResult)
+            }, ct);
+        }
 
         return Ok(new
         {
