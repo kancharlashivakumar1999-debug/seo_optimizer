@@ -1916,8 +1916,8 @@ const saveSettingsBtn = $("#saveSettings");
 if (saveSettingsBtn) {
   saveSettingsBtn.onclick = async () => {
     const val = parseInt($("#fDashboardAnalyzeCount").value, 10);
-    if (isNaN(val) || val < 1 || val > 50) {
-      toast("Enter a value between 1 and 50", true);
+    if (isNaN(val) || val < 1 || val > 6) {
+      toast("Enter a value between 1 and 6", true);
       return $("#fDashboardAnalyzeCount").focus();
     }
     try {
