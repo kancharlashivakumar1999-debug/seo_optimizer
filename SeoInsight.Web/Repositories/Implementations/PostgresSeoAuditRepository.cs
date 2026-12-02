@@ -376,6 +376,25 @@ public sealed class PostgresSeoAuditRepository : ISeoAuditRepository, ITaskRepos
                 cancellationToken: ct));
     }
 
+    // --- Dashboard Settings ---
+    public async Task<Dictionary<string, string>> GetDashboardSettingsAsync(CancellationToken ct = default)
+    {
+        using var conn = _connectionFactory.CreateConnection();
+        var rows = await conn.QueryAsync<DashboardSettingEntity>(
+            new CommandDefinition(SqlQueries.GetDashboardSettings, cancellationToken: ct));
+
+        return rows.ToDictionary(r => r.SettingKey, r => r.SettingValue, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task SaveDashboardSettingAsync(string key, string value, string? description = null, CancellationToken ct = default)
+    {
+        using var conn = _connectionFactory.CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(
+            SqlQueries.UpsertDashboardSetting,
+            new { SettingKey = key, SettingValue = value, Description = description, UpdatedBy = "System" },
+            cancellationToken: ct));
+    }
+
     public async Task<RunReport?> GetReportByIdAsync(string id, CancellationToken ct = default)
     {
         var all = await GetAllReportsAsync(ct);

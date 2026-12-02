@@ -479,6 +479,25 @@ public static class SqlQueries
         ORDER BY created_at DESC, step_order ASC
         LIMIT @Limit;";
 
+    // --- Dashboard Settings ---
+    public const string GetDashboardSettings = @"
+        SELECT
+            setting_key AS SettingKey,
+            setting_value AS SettingValue,
+            description AS Description,
+            updated_at AS UpdatedAt,
+            updated_by AS UpdatedBy
+        FROM dashboard_settings;";
+
+    public const string UpsertDashboardSetting = @"
+        INSERT INTO dashboard_settings (setting_key, setting_value, description, updated_at, updated_by)
+        VALUES (@SettingKey, @SettingValue, @Description, clock_timestamp(), @UpdatedBy)
+        ON CONFLICT (setting_key) DO UPDATE SET
+            setting_value = EXCLUDED.setting_value,
+            description = COALESCE(EXCLUDED.description, dashboard_settings.description),
+            updated_at = clock_timestamp(),
+            updated_by = EXCLUDED.updated_by;";
+
     public const string GetRecentRanksForAllTasks = @"
         SELECT 
             task_id AS TaskId,

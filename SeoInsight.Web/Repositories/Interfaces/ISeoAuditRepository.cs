@@ -50,6 +50,10 @@ public interface ISeoAuditRepository
     Task SaveMethodAuditLogAsync(MethodAuditLogEntity log, CancellationToken ct = default);
     Task<IEnumerable<MethodAuditLogEntity>> GetMethodAuditLogsAsync(Guid? runId = null, Guid? traceId = null, string? methodName = null, int limit = 200, CancellationToken ct = default);
 
+    // Dashboard Settings Operations
+    Task<Dictionary<string, string>> GetDashboardSettingsAsync(CancellationToken ct = default);
+    Task SaveDashboardSettingAsync(string key, string value, string? description = null, CancellationToken ct = default);
+
     // Legacy RunReport Compatibility
     Task<List<RunReport>> GetAllReportsAsync(CancellationToken ct = default);
     Task<RunReport?> GetReportByIdAsync(string id, CancellationToken ct = default);

@@ -148,12 +148,65 @@ public class DashboardController : Controller
             NotRankingCount = notRankingHits
         };
 
+        var settingsMap = await _auditRepository.GetDashboardSettingsAsync(ct);
+        int dashboardAnalyzeCount = settingsMap.TryGetValue("dashboard_analyze_count", out var countStr)
+            && int.TryParse(countStr, out var parsedCount)
+            && parsedCount > 0
+                ? parsedCount
+                : 6;
+
         return Ok(new
         {
             success = true,
             metrics,
             tasks = taskList,
-            biggestMoves
+            biggestMoves,
+            settings = new
+            {
+                dashboardAnalyzeCount
+            }
+        });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetSettings(CancellationToken ct)
+    {
+        var settingsMap = await _auditRepository.GetDashboardSettingsAsync(ct);
+        int dashboardAnalyzeCount = settingsMap.TryGetValue("dashboard_analyze_count", out var countStr)
+            && int.TryParse(countStr, out var parsedCount)
+            && parsedCount > 0
+                ? parsedCount
+                : 6;
+
+        return Ok(new
+        {
+            success = true,
+            dashboardAnalyzeCount
+        });
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> SaveSettings([FromBody] JsonElement payload, CancellationToken ct)
+    {
+        int count = payload.TryGetProperty("dashboardAnalyzeCount", out var prop) && prop.TryGetInt32(out var val)
+            ? val
+            : 0;
+
+        if (count < 1 || count > 50)
+        {
+            return BadRequest(new { message = "Dashboard analyze count must be between 1 and 50." });
+        }
+
+        await _auditRepository.SaveDashboardSettingAsync(
+            "dashboard_analyze_count",
+            count.ToString(),
+            "Number of latest tasks/analyzers (ordered by created_at DESC) to display in Dashboard Average Rank chart and Tasks Overview.",
+            ct);
+
+        return Ok(new
+        {
+            success = true,
+            dashboardAnalyzeCount = count
         });
     }
 
