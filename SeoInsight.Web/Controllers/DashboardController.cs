@@ -286,7 +286,20 @@ public class DashboardController : Controller
     }
 
     [HttpPost]
-    public async Task<IActionResult> RunSerpAnalysis([FromBody] RunTaskRequest request, CancellationToken ct)
+    public Task<IActionResult> RunSerpAnalysis([FromBody] RunTaskRequest request, CancellationToken ct)
+    {
+        return RunSerpAnalysisAsync(request, skipApprovalTrigger: false, ct);
+    }
+
+    internal Task<IActionResult> RunScheduledSerpAnalysisAsync(RunTaskRequest request, CancellationToken ct)
+    {
+        return RunSerpAnalysisAsync(request, skipApprovalTrigger: true, ct);
+    }
+
+    private async Task<IActionResult> RunSerpAnalysisAsync(
+        RunTaskRequest request,
+        bool skipApprovalTrigger,
+        CancellationToken ct)
     {
         // Resolve single target keyword and location from request
         string kw = !string.IsNullOrWhiteSpace(request.Keyword) 
@@ -658,29 +671,31 @@ public class DashboardController : Controller
         // Save SERP Competitors linked to run_id
         await _auditRepository.SaveCompetitorsAsync(runId, taskId, competitorsToSave, ct);
 
-        // Notify the flow (SERP report + "Start Analyzing" approval). Sent for app-started and flow-started runs alike.
-        var taskInfo = await ResolveTaskInfoAsync(taskId.ToString(), report.TaskName, request.Email ?? string.Empty, ct);
-        await _webhook.SendAsync(new SerpCompletedWebhookPayload
+        if (!skipApprovalTrigger)
         {
-            RunId = runId.ToString(),
-            TaskName = taskInfo.Name,
-            Website = request.Website,
-            Keyword = kw,
-            Location = loc,
-            CheckEngine = taskInfo.Engine,
-            UserEmail = taskInfo.Email,
-            CurrentPosition = rank,
-            RagInputs = allRagInputs
-        }, ct);
+            var taskInfo = await ResolveTaskInfoAsync(taskId.ToString(), report.TaskName, request.Email ?? string.Empty, ct);
+            await _webhook.SendAsync(new SerpCompletedWebhookPayload
+            {
+                RunId = runId.ToString(),
+                TaskName = taskInfo.Name,
+                Website = request.Website,
+                Keyword = kw,
+                Location = loc,
+                CheckEngine = taskInfo.Engine,
+                UserEmail = taskInfo.Email,
+                CurrentPosition = rank,
+                RagInputs = allRagInputs
+            }, ct);
+        }
 
-        return Ok(new
+        return Ok(new RunSerpAnalysisResponse
         {
-            success = true,
-            runId = runId.ToString(),
-            taskId = taskId.ToString(),
-            avgRank = avgRank,
-            report,
-            ragInputs = allRagInputs
+            Success = true,
+            RunId = runId.ToString(),
+            TaskId = taskId.ToString(),
+            AvgRank = avgRank,
+            Report = report,
+            RagInputs = allRagInputs
         });
     }
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using SeoInsight.Web.Models.Dtos;
+using SeoInsight.Web.Repositories.Interfaces;
 
 namespace SeoInsight.Web.Controllers;
 
@@ -9,14 +10,129 @@ namespace SeoInsight.Web.Controllers;
 public class PowerFlowController : ControllerBase
 {
     private readonly DashboardController _dashboardController;
+    private readonly ISeoAuditRepository _auditRepository;
     private readonly ILogger<PowerFlowController> _logger;
 
     public PowerFlowController(
         DashboardController dashboardController,
+        ISeoAuditRepository auditRepository,
         ILogger<PowerFlowController> logger)
     {
         _dashboardController = dashboardController;
+        _auditRepository = auditRepository;
         _logger = logger;
+    }
+
+    [HttpPost("scheduled-run")]
+    public async Task<IActionResult> RunScheduledTasks(CancellationToken ct)
+    {
+        _logger.LogInformation("PowerFlow: Scheduled run requested");
+        var tasks = (await _auditRepository.GetAllTasksAsync(ct))
+            .Where(task => string.Equals(task.Status, "Active", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        _dashboardController.ControllerContext = new ControllerContext { HttpContext = HttpContext };
+        var results = new List<object>();
+        int failedCount = 0;
+
+        foreach (var task in tasks)
+        {
+            try
+            {
+                var runResult = await _dashboardController.RunScheduledSerpAnalysisAsync(new RunTaskRequest
+                {
+                    TaskId = task.TaskId.ToString(),
+                    TaskName = task.TaskName,
+                    Website = task.TargetWebsite,
+                    Email = task.TargetEmail,
+                    Keyword = task.TargetKeyword,
+                    Location = task.TargetLocation,
+                    Note = "Weekly scheduled analysis"
+                }, ct);
+
+                if (runResult is not OkObjectResult { Value: RunSerpAnalysisResponse serpResult } || !serpResult.Success)
+                {
+                    failedCount++;
+                    int statusCode = runResult is ObjectResult objectResult ? objectResult.StatusCode ?? 500 : 500;
+                    _logger.LogWarning("Scheduled SERP run failed for task {TaskId} with HTTP {StatusCode}", task.TaskId, statusCode);
+                    results.Add(new
+                    {
+                        taskId = task.TaskId,
+                        taskName = task.TaskName,
+                        success = false,
+                        error = $"SERP run failed with HTTP {statusCode}."
+                    });
+                    continue;
+                }
+
+                if (serpResult.RagInputs.Count == 0)
+                {
+                    failedCount++;
+                    results.Add(new
+                    {
+                        taskId = task.TaskId,
+                        taskName = task.TaskName,
+                        runId = serpResult.RunId,
+                        success = false,
+                        error = "SERP run completed without analysis input."
+                    });
+                    continue;
+                }
+
+                var analyses = new List<object>();
+                bool taskSucceeded = true;
+                foreach (var ragInput in serpResult.RagInputs)
+                {
+                    var analysisResult = await _dashboardController.StartAnalyzing(ragInput, ct);
+                    if (analysisResult is OkObjectResult analysis)
+                    {
+                        analyses.Add(analysis.Value!);
+                    }
+                    else
+                    {
+                        taskSucceeded = false;
+                        int statusCode = analysisResult is ObjectResult analysisObjectResult
+                            ? analysisObjectResult.StatusCode ?? 500
+                            : 500;
+                        analyses.Add(new { success = false, error = $"Analysis failed with HTTP {statusCode}." });
+                    }
+                }
+
+                if (!taskSucceeded) failedCount++;
+                results.Add(new
+                {
+                    taskId = task.TaskId,
+                    taskName = task.TaskName,
+                    runId = serpResult.RunId,
+                    success = taskSucceeded,
+                    analyses
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failedCount++;
+                _logger.LogError(ex, "Scheduled analysis failed for task {TaskId}", task.TaskId);
+                results.Add(new
+                {
+                    taskId = task.TaskId,
+                    taskName = task.TaskName,
+                    success = false,
+                    error = ex.Message
+                });
+            }
+        }
+
+        return Ok(new
+        {
+            success = failedCount == 0,
+            processedCount = tasks.Count,
+            failedCount,
+            results
+        });
     }
 
     [HttpGet("dashboard-state")]

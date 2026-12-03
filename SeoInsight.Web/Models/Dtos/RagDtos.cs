@@ -14,6 +14,16 @@ public sealed class RunTaskRequest
     public List<string> Implemented { get; set; } = [];
 }
 
+public sealed class RunSerpAnalysisResponse
+{
+    public bool Success { get; set; }
+    public string RunId { get; set; } = string.Empty;
+    public string TaskId { get; set; } = string.Empty;
+    public decimal? AvgRank { get; set; }
+    public SeoInsight.Web.Models.Domain.RunReport Report { get; set; } = new();
+    public List<RagInputDto> RagInputs { get; set; } = [];
+}
+
 public sealed class RagInputDto
 {
     public string? RunId { get; set; }
