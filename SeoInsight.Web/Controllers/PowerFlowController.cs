@@ -250,4 +250,67 @@ public class PowerFlowController : ControllerBase
         var tasks = await _scheduledTaskService.GetScheduledTaskDetailsAsync(ct);
         return Ok(new { success = true, count = tasks.Count, tasks });
     }
+
+    [HttpPost("run-task-flow")]
+    [HttpPost("execute-task")]
+    public async Task<IActionResult> RunTaskFlow([FromBody] RunTaskByIdRequest request, CancellationToken ct)
+    {
+        if (request == null || !Guid.TryParse(request.TaskId, out var taskId) || taskId == Guid.Empty)
+        {
+            return BadRequest(new { message = "A valid taskId is required." });
+        }
+
+        var task = await _auditRepository.GetTaskByIdAsync(taskId, ct);
+        if (task == null)
+        {
+            return NotFound(new { message = $"Task '{taskId}' not found." });
+        }
+
+        _logger.LogInformation("PowerFlow: Executing full SERP + StartAnalyzing flow for TaskId {TaskId}", taskId);
+
+        var runRequest = new RunTaskRequest
+        {
+            TaskId = task.TaskId.ToString(),
+            TaskName = task.TaskName,
+            Website = task.TargetWebsite,
+            Email = !string.IsNullOrWhiteSpace(request.Email) ? request.Email : task.TargetEmail,
+            Keyword = task.TargetKeyword,
+            Location = task.TargetLocation,
+            Note = request.Note ?? string.Empty
+        };
+
+        var serpActionResult = await _dashboardController.RunSerpAnalysis(runRequest, ct);
+        if (serpActionResult is not OkObjectResult serpOk || serpOk.Value == null)
+        {
+            return serpActionResult;
+        }
+
+        var webJsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var serpJson = JsonSerializer.Serialize(serpOk.Value, webJsonOptions);
+        using var doc = JsonDocument.Parse(serpJson);
+        if (!doc.RootElement.TryGetProperty("ragInputs", out var ragInputsEl) ||
+            ragInputsEl.ValueKind != JsonValueKind.Array ||
+            ragInputsEl.GetArrayLength() == 0)
+        {
+            return StatusCode(500, new { message = "SERP analysis completed but did not produce any RAG input payload." });
+        }
+
+        var ragInput = JsonSerializer.Deserialize<RagInputDto>(
+            ragInputsEl[0].GetRawText(),
+            webJsonOptions);
+
+        if (ragInput == null)
+        {
+            return StatusCode(500, new { message = "Failed to build RAG input payload for StartAnalyzing." });
+        }
+
+        return await _dashboardController.StartAnalyzing(ragInput, ct);
+    }
+
+    public sealed class RunTaskByIdRequest
+    {
+        public string TaskId { get; set; } = string.Empty;
+        public string? Note { get; set; }
+        public string? Email { get; set; }
+    }
 }
