@@ -603,6 +603,17 @@ ORDER BY (
             updated_at = clock_timestamp(),
             updated_by = EXCLUDED.updated_by;";
 
+    // --- Scheduled Tasks (PowerFlow) ---
+    public const string GetScheduledTaskDetails = @"
+        SELECT
+            t.task_id AS TaskId,
+            COALESCE(t.target_email, '') AS Email,
+            t.task_name AS Name
+        FROM audit_tasks t
+        WHERE t.is_active = TRUE
+          AND t.is_scheduled = TRUE
+        ORDER BY t.created_at DESC;";
+
     public const string GetRecentRanksForAllTasks = @"
         SELECT 
             task_id AS TaskId,

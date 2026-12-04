@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using SeoInsight.Web.Models.Dtos;
 using SeoInsight.Web.Repositories.Interfaces;
+using SeoInsight.Web.Services.Interfaces;
 
 namespace SeoInsight.Web.Controllers;
 
@@ -11,15 +12,18 @@ public class PowerFlowController : ControllerBase
 {
     private readonly DashboardController _dashboardController;
     private readonly ISeoAuditRepository _auditRepository;
+    private readonly IScheduledTaskService _scheduledTaskService;
     private readonly ILogger<PowerFlowController> _logger;
 
     public PowerFlowController(
         DashboardController dashboardController,
         ISeoAuditRepository auditRepository,
+        IScheduledTaskService scheduledTaskService,
         ILogger<PowerFlowController> logger)
     {
         _dashboardController = dashboardController;
         _auditRepository = auditRepository;
+        _scheduledTaskService = scheduledTaskService;
         _logger = logger;
     }
 
@@ -236,5 +240,14 @@ public class PowerFlowController : ControllerBase
     {
         _logger.LogInformation("PowerFlow: GetMethodAuditLogs requested for runId {RunId}, method {Method}", runId, methodName);
         return await _dashboardController.GetMethodAuditLogs(runId, traceId, methodName, limit, ct);
+    }
+
+    [HttpGet("task-details")]
+    [HttpGet("scheduled-tasks")]
+    public async Task<IActionResult> GetScheduledTaskDetails(CancellationToken ct)
+    {
+        _logger.LogInformation("PowerFlow: GetScheduledTaskDetails requested");
+        var tasks = await _scheduledTaskService.GetScheduledTaskDetailsAsync(ct);
+        return Ok(new { success = true, count = tasks.Count, tasks });
     }
 }

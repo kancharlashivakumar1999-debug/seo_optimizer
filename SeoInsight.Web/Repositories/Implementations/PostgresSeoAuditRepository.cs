@@ -4,6 +4,7 @@ using Dapper;
 using SeoInsight.Web.Infrastructure.Data;
 using SeoInsight.Web.Models.Database;
 using SeoInsight.Web.Models.Domain;
+using SeoInsight.Web.Models.Dtos;
 using SeoInsight.Web.Repositories.Interfaces;
 
 namespace SeoInsight.Web.Repositories.Implementations;
@@ -402,6 +403,14 @@ public sealed class PostgresSeoAuditRepository : ISeoAuditRepository, ITaskRepos
             SqlQueries.UpsertDashboardSetting,
             new { SettingKey = key, SettingValue = value, Description = description, UpdatedBy = "System" },
             cancellationToken: ct));
+    }
+
+    // --- Scheduled Tasks (PowerFlow) ---
+    public async Task<IEnumerable<ScheduledTaskDto>> GetScheduledTaskDetailsAsync(CancellationToken ct = default)
+    {
+        using var conn = _connectionFactory.CreateConnection();
+        return await conn.QueryAsync<ScheduledTaskDto>(
+            new CommandDefinition(SqlQueries.GetScheduledTaskDetails, cancellationToken: ct));
     }
 
     public async Task<RunReport?> GetReportByIdAsync(string id, CancellationToken ct = default)

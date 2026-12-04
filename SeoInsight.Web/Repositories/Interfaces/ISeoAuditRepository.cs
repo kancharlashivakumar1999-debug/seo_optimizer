@@ -1,5 +1,6 @@
 using SeoInsight.Web.Models.Database;
 using SeoInsight.Web.Models.Domain;
+using SeoInsight.Web.Models.Dtos;
 
 namespace SeoInsight.Web.Repositories.Interfaces;
 
@@ -53,6 +54,9 @@ public interface ISeoAuditRepository
     // Dashboard Settings Operations
     Task<Dictionary<string, string>> GetDashboardSettingsAsync(CancellationToken ct = default);
     Task SaveDashboardSettingAsync(string key, string value, string? description = null, CancellationToken ct = default);
+
+    // Scheduled Tasks (PowerFlow)
+    Task<IEnumerable<ScheduledTaskDto>> GetScheduledTaskDetailsAsync(CancellationToken ct = default);
 
     // Legacy RunReport Compatibility
     Task<List<RunReport>> GetAllReportsAsync(CancellationToken ct = default);
