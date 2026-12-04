@@ -20,6 +20,7 @@ public static class SqlQueries
             t.prompt_template AS PromptTemplate,
             t.check_engine AS CheckEngine,
             t.repeats_per_run AS RepeatsPerRun,
+            COALESCE(t.is_scheduled, FALSE) AS IsScheduled,
             t.status AS Status,
             t.created_at AS CreatedAt,
             t.updated_at AS UpdatedAt,
@@ -32,8 +33,103 @@ public static class SqlQueries
         FROM audit_tasks t
         LEFT JOIN task_runs r ON r.task_id = t.task_id AND r.is_active = TRUE
         WHERE t.is_active = TRUE
-        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
+        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.is_scheduled, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
         ORDER BY t.created_at DESC;";
+
+
+    public const string GetTaskDetailsForDashboard = @"
+WITH latest_5_tasks AS (
+    SELECT task_id
+    FROM public.task_runs
+    GROUP BY task_id
+    HAVING COUNT(*) > 1
+    ORDER BY MAX(created_at) DESC
+    LIMIT @limit
+)
+SELECT 
+    t.task_id AS TaskId,
+    t.task_name AS TaskName,
+    t.target_website AS TargetWebsite,
+    COALESCE(t.target_email, '') AS TargetEmail,
+    COALESCE(t.target_keyword, '') AS TargetKeyword,
+    COALESCE(t.target_location, '') AS TargetLocation,
+    t.target_keywords::text AS TargetKeywordsJson,
+    t.target_locations::text AS TargetLocationsJson,
+    t.prompt_template AS PromptTemplate,
+    t.check_engine AS CheckEngine,
+    t.repeats_per_run AS RepeatsPerRun,
+    COALESCE(t.is_scheduled, FALSE) AS IsScheduled,
+    t.status AS Status,
+    t.created_at AS CreatedAt,
+    t.updated_at AS UpdatedAt,
+    t.created_by AS CreatedBy,
+    t.updated_by AS UpdatedBy,
+    COUNT(r.run_id)::int AS TotalRuns,
+
+    (
+        SELECT r2.average_rank
+        FROM public.task_runs r2
+        WHERE r2.task_id = t.task_id
+          AND r2.is_active = TRUE
+        ORDER BY r2.created_at DESC
+        LIMIT 1
+    ) AS LatestAverageRank,
+
+    (
+        SELECT r3.average_rank
+        FROM public.task_runs r3
+        WHERE r3.task_id = t.task_id
+          AND r3.is_active = TRUE
+        ORDER BY r3.created_at DESC
+        OFFSET 1
+        LIMIT 1
+    ) AS PreviousAverageRank,
+
+    (
+        SELECT r4.started_at
+        FROM public.task_runs r4
+        WHERE r4.task_id = t.task_id
+          AND r4.is_active = TRUE
+        ORDER BY r4.created_at DESC
+        LIMIT 1
+    ) AS LastRunAt
+
+FROM public.audit_tasks t
+
+INNER JOIN latest_5_tasks l5
+    ON l5.task_id = t.task_id
+
+LEFT JOIN public.task_runs r
+    ON r.task_id = t.task_id
+    AND r.is_active = TRUE
+
+WHERE t.is_active = TRUE
+
+GROUP BY 
+    t.task_id,
+    t.task_name,
+    t.target_website,
+    t.target_email,
+    t.target_keyword,
+    t.target_location,
+    t.target_keywords,
+    t.target_locations,
+    t.prompt_template,
+    t.check_engine,
+    t.repeats_per_run,
+    t.is_scheduled,
+    t.status,
+    t.created_at,
+    t.updated_at,
+    t.created_by,
+    t.updated_by
+
+ORDER BY (
+    SELECT MAX(r5.created_at)
+    FROM public.task_runs r5
+    WHERE r5.task_id = t.task_id
+) DESC;";
+
 
     public const string GetTasksPaged = @"
         SELECT 
@@ -48,6 +144,7 @@ public static class SqlQueries
             t.prompt_template AS PromptTemplate,
             t.check_engine AS CheckEngine,
             t.repeats_per_run AS RepeatsPerRun,
+            COALESCE(t.is_scheduled, FALSE) AS IsScheduled,
             t.status AS Status,
             t.created_at AS CreatedAt,
             t.updated_at AS UpdatedAt,
@@ -60,7 +157,7 @@ public static class SqlQueries
         FROM audit_tasks t
         LEFT JOIN task_runs r ON r.task_id = t.task_id AND r.is_active = TRUE
         WHERE t.is_active = TRUE
-        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
+        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.is_scheduled, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by
         ORDER BY t.created_at DESC
         OFFSET @Offset LIMIT @Limit;
 
@@ -144,6 +241,7 @@ public static class SqlQueries
             t.prompt_template AS PromptTemplate,
             t.check_engine AS CheckEngine,
             t.repeats_per_run AS RepeatsPerRun,
+            COALESCE(t.is_scheduled, FALSE) AS IsScheduled,
             t.status AS Status,
             t.created_at AS CreatedAt,
             t.updated_at AS UpdatedAt,
@@ -156,15 +254,15 @@ public static class SqlQueries
         FROM audit_tasks t
         LEFT JOIN task_runs r ON r.task_id = t.task_id AND r.is_active = TRUE
         WHERE t.task_id = @TaskId AND t.is_active = TRUE
-        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by;";
+        GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.is_scheduled, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by;";
 
     public const string UpsertTask = @"
         INSERT INTO audit_tasks (
             task_id, task_name, target_website, target_email, target_keyword, target_location, target_keywords, target_locations,
-            prompt_template, check_engine, repeats_per_run, status, created_at, updated_at, created_by, updated_by, is_active
+            prompt_template, check_engine, repeats_per_run, is_scheduled, status, created_at, updated_at, created_by, updated_by, is_active
         ) VALUES (
             @TaskId, @TaskName, @TargetWebsite, @TargetEmail, @TargetKeyword, @TargetLocation, @TargetKeywordsJson::jsonb, @TargetLocationsJson::jsonb,
-            @PromptTemplate, @CheckEngine, @RepeatsPerRun, @Status, @CreatedAt, @UpdatedAt, @CreatedBy, @UpdatedBy, @IsActive
+            @PromptTemplate, @CheckEngine, @RepeatsPerRun, @IsScheduled, @Status, @CreatedAt, @UpdatedAt, @CreatedBy, @UpdatedBy, @IsActive
         )
         ON CONFLICT (task_id) DO UPDATE SET
             task_name = EXCLUDED.task_name,
@@ -177,6 +275,7 @@ public static class SqlQueries
             prompt_template = EXCLUDED.prompt_template,
             check_engine = EXCLUDED.check_engine,
             repeats_per_run = EXCLUDED.repeats_per_run,
+            is_scheduled = EXCLUDED.is_scheduled,
             status = EXCLUDED.status,
             updated_at = EXCLUDED.updated_at,
             updated_by = EXCLUDED.updated_by,
@@ -489,6 +588,12 @@ public static class SqlQueries
             updated_by AS UpdatedBy
         FROM dashboard_settings;";
 
+    public const string GetDashboardSettingByKey = @"    
+        SELECT 
+        setting_value::numeric  AS SettingValue
+    FROM dashboard_settings
+    WHERE setting_key = @settingKey;";
+
     public const string UpsertDashboardSetting = @"
         INSERT INTO dashboard_settings (setting_key, setting_value, description, updated_at, updated_by)
         VALUES (@SettingKey, @SettingValue, @Description, clock_timestamp(), @UpdatedBy)
@@ -505,16 +610,17 @@ public static class SqlQueries
             started_at AS StartedAt
         FROM (
             SELECT 
+                run_id,
                 task_id, 
                 average_rank, 
                 started_at,
-                ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY started_at ASC) as rn,
-                COUNT(*) OVER (PARTITION BY task_id) as total_runs
+                ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY started_at DESC, run_id DESC) AS rn,
+                COUNT(*) OVER (PARTITION BY task_id) AS total_runs
             FROM task_runs
             WHERE is_active = TRUE AND average_rank IS NOT NULL
         ) sub
-        WHERE rn > (total_runs - 6)
-        ORDER BY task_id, started_at ASC;";
+        WHERE total_runs > 1 AND rn <= 4
+        ORDER BY task_id, started_at ASC, run_id ASC;";
 
     public const string GetAllTaskRunsOrdered = @"
         SELECT 

@@ -12,6 +12,7 @@ public sealed class RunTaskRequest
     public List<string> Locations { get; set; } = [];
     public string Note { get; set; } = string.Empty;
     public List<string> Implemented { get; set; } = [];
+    public bool? IsScheduled { get; set; }
 }
 
 public sealed class RunSerpAnalysisResponse

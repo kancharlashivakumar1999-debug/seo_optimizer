@@ -27,9 +27,18 @@ public sealed class PostgresSeoAuditRepository : ISeoAuditRepository, ITaskRepos
     }
 
     // --- Task Operations ---
-    public async Task<IEnumerable<TaskSummaryProjection>> GetAllTasksAsync(CancellationToken ct = default)
+    public async Task<IEnumerable<TaskSummaryProjection>> GetAllTasksAsync(bool isFromDashboard = false, CancellationToken ct = default)
     {
         using var conn = _connectionFactory.CreateConnection();
+        if (isFromDashboard)
+        {
+            var limit= await conn.ExecuteScalarAsync<int>(
+            new CommandDefinition(SqlQueries.GetDashboardSettingByKey, new { SettingKey = "dashboard_analyze_count" }, cancellationToken: ct));
+
+            limit = limit > 0 ? limit : 5;
+            return await conn.QueryAsync<TaskSummaryProjection>(
+        new CommandDefinition(SqlQueries.GetTaskDetailsForDashboard, new { Limit = limit }, cancellationToken: ct));
+        }
         return await conn.QueryAsync<TaskSummaryProjection>(
             new CommandDefinition(SqlQueries.GetAllTasksProjected, cancellationToken: ct));
     }
@@ -301,7 +310,7 @@ public sealed class PostgresSeoAuditRepository : ISeoAuditRepository, ITaskRepos
     {
         try
         {
-            var tasks = await GetAllTasksAsync(ct);
+            var tasks = await GetAllTasksAsync(false, ct);
             var list = new List<RunReport>();
             foreach (var t in tasks)
             {

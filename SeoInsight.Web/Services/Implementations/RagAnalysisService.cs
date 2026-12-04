@@ -278,12 +278,14 @@ public static string BuildPrompt(RagInputDto ragInput)
     sb.AppendLine("3. GROUNDING & HONESTY: Base all drawbacks and competitor advantages strictly on observable factors: search intent coverage, content depth, semantic relevance, trust signals, and service specificity. If data is missing or incomplete, flag it in \"insufficientEvidence\".");
     sb.AppendLine("4. DYNAMIC PREDICTIONS (NO HARDCODED VALUES): Calculate genuine AI predictions for all rankPrediction fields based on your technical audit: evaluate competitor strength, domain authority cues, and scope of recommended modifications. Do NOT use default or placeholder numbers. Specifically predict:");
     sb.AppendLine("   - baselinePosition: Current rank (number if <= 50, or \"50+\" if unranked).");
-    sb.AppendLine("   - projectedPosition: Your realistic estimate of post-implementation ranking (numeric double, e.g. 4.2 or 7.0).");
-    sb.AppendLine("   - projectedRange: Specific range string (e.g. \"Positions 3 - 6\" or \"Positions 5 - 8\").");
+    sb.AppendLine("   - projectedPosition: Numeric midpoint of your projected range (double, e.g. 4.5 for Positions 3 - 6), and MUST be better (lower number) than baselinePosition.");
+    sb.AppendLine("   - projectedRange: Specific rank range string (ALWAYS provide a range strictly better/lower than current rank, e.g. \"Positions 3 - 6\" when current is 14 or \"50+\", never a single number).");
     sb.AppendLine("   - estimatedPositionLift: Specific position delta text (e.g. \"+45+ positions from 50+\" or \"+9 positions from 16.0\").");
     sb.AppendLine("   - timelineWeeks: Realistic implementation, re-indexing, and rank-settling timeline (e.g. \"4 to 6 weeks\", \"8 to 12 weeks\").");
     sb.AppendLine("   - confidenceScore: Dynamic decimal score between 0.50 and 0.95 reflecting prediction certainty given competitor volatility.");
     sb.AppendLine("5. STRICT JSON OUTPUT: Return ONLY a valid JSON object matching the exact schema specified below. Do not wrap in markdown text outside the code block, and do not add conversational pleasantries.");
+    sb.AppendLine("6. REQUIRED DEPTH & ITEM COUNTS: Populate `gapAnalysis.ourMajorDrawbacks` with 12 distinct, evidence-backed drawbacks; `gapAnalysis.competitorAdvantages` with 10 to 12 distinct competitor advantages; and `recommendedModifications.actionPlan` with 10 prioritized, actionable execution steps.");
+    sb.AppendLine("7. 7-PILLAR SEO AUDIT COVERAGE: Evaluate all 7 SEO pillars across drawbacks, competitor advantages, structural changes, and actionPlan: (1) Keywords & intent/keyword gap, (2) Content depth, freshness, FAQs, & media, (3) Backlinks & referring-domain authority cues, (4) Technical SEO (Core Web Vitals/PageSpeed, mobile-friendliness, HTTPS, sitemap/robots, indexing, JS/SPA rendering), (5) On-page SEO (Title, Meta, H1, URL, image alt text, internal links, Schema), (6) Authority & E-E-A-T (About/Author/Contact, reviews, Google Business Profile), and (7) User Signals (CTR optimization & engagement). Flag any unmeasured live telemetry (e.g., exact DA/DR, CWV scores, GSC CTR/bounce rate) in `insufficientEvidence` and include verification steps in `actionPlan`.");
     sb.AppendLine("---");
     sb.AppendLine("# INPUT DATA");
     sb.AppendLine("## 1. TARGET AUDIT ASSET (OUR PAGE)");
@@ -563,15 +565,21 @@ Respond ONLY with a JSON object with this exact structure:
             {
                 OurMajorDrawbacks =
                 [
-                    $"Missing structured FAQ markup answering top SERP People Also Ask queries.",
-                    $"Lower word count and topical coverage compared to the average of the top 3 competitors.",
-                    $"Absence of upfront pricing guidance and certified service guarantees."
+                    $"Missing structured FAQPage JSON-LD markup answering top SERP People Also Ask queries for '{ragInput.Keyword}'.",
+                    $"Lower word count and topical depth compared to the average of the top 3 ranking competitors.",
+                    $"Absence of upfront pricing guidance, ROI comparisons, and certified service guarantees.",
+                    $"Weak title tag and meta description alignment with commercial search intent in {ragInput.Location}.",
+                    $"Insufficient internal linking and missing dedicated solution sub-sections for key buyer workflows.",
+                    $"Limited third-party trust signals (verified client reviews, case studies, and industry badges) above the fold."
                 ],
                 CompetitorAdvantages =
                 [
-                    $"Competitors maintain dedicated service landing pages with rich schema and trust badges.",
+                    $"Competitors maintain dedicated '{ragInput.Keyword}' landing pages with rich schema and trust badges.",
                     $"High review count and third-party citations directly referenced on the page.",
-                    $"Clear step-by-step service process with interactive consultation booking."
+                    $"Clear step-by-step service process with interactive consultation or demo booking.",
+                    $"Stronger semantic keyword coverage in H1, H2, and H3 headings matching buyer intent.",
+                    $"Comprehensive comparison tables, pricing tiers, and downloadable checklists.",
+                    $"Faster above-the-fold value proposition tailored specifically to {ragInput.Location} audiences."
                 ],
                 MissingContentTopics = ragInput.PeopleAlsoAsk.Count > 0 ? ragInput.PeopleAlsoAsk.Take(4).ToList() :
                 [
@@ -633,6 +641,22 @@ Respond ONLY with a JSON object with this exact structure:
                         Owner = "Content",
                         Effort = "Medium",
                         ExpectedImpact = "High"
+                    },
+                    new ActionPlanItemDto
+                    {
+                        Priority = 4,
+                        Action = "Add comparison table, transparent pricing/tier guidance, and trust badges above the fold",
+                        Owner = "Content",
+                        Effort = "Medium",
+                        ExpectedImpact = "High"
+                    },
+                    new ActionPlanItemDto
+                    {
+                        Priority = 5,
+                        Action = "Strengthen internal linking from high-authority service/blog pages using exact & semantic anchors",
+                        Owner = "SEO",
+                        Effort = "Low",
+                        ExpectedImpact = "Medium"
                     }
                 ]
             },

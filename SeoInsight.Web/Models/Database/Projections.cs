@@ -13,6 +13,7 @@ public sealed class TaskSummaryProjection
     public string? PromptTemplate { get; set; }
     public string CheckEngine { get; set; } = "live-serp-rag";
     public int RepeatsPerRun { get; set; } = 1;
+    public bool IsScheduled { get; set; } = false;
     public string Status { get; set; } = "Active";
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

@@ -185,6 +185,13 @@
           <select id="fRepeats"><option value="1" selected>1 – single check</option><option value="3">3 – average of 3</option></select>
         </div>
       </div>
+      <div class="field" style="margin-top:4px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;">
+          <input id="fIsScheduled" type="checkbox" style="width:auto;margin:0;">
+          <span>Scheduled task</span>
+        </label>
+        <span class="hint">Enable if this task should run on a schedule.</span>
+      </div>
     </div>
     <div class="modal-f">
       <button class="btn" data-close>Cancel</button>
@@ -239,6 +246,13 @@
         <label for="fDashboardAnalyzeCount">Dashboard analyze (No. of latest tasks)</label>
         <input id="fDashboardAnalyzeCount" type="number" min="1" max="50" value="6" placeholder="e.g. 6">
         <span class="hint">Displays the latest N tasks (ordered by created date) in the Average rank by run chart and Tasks overview.</span>
+      </div>
+      <div class="field" style="margin-top:10px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;">
+          <input id="fDefaultIsScheduled" type="checkbox" style="width:auto;margin:0;">
+          <span>Default <code>isScheduled</code> for new tasks</span>
+        </label>
+        <span class="hint">When enabled, newly created tasks default to <code>isScheduled = true</code> (default is Off / <code>false</code>).</span>
       </div>
     </div>
     <div class="modal-f">
@@ -303,6 +317,7 @@ let tasks = [];
 let dashboardMetrics = null;
 let biggestMoves = [];
 let dashboardAnalyzeCount = 6;
+let defaultIsScheduled = false;
 let currentRagInputs = {};
 let currentAnalyses = {};
 let activeChart = null;
@@ -310,7 +325,7 @@ let chartFocusIndex = null;
 
 function getConfiguredDashboardTasks(){
   const limit = Number(dashboardAnalyzeCount) > 0 ? Number(dashboardAnalyzeCount) : 6;
-  return tasks.slice(0, limit);
+  return tasks.filter(t => (t.totalRuns || 0) > 1).slice(0, limit);
 }
 
 const THEME_COLORS = ['#2a78d6', '#eb6834', '#199e70', '#c98500', '#827dbd', '#d55181', '#3bbd8c', '#5598e7'];
@@ -324,8 +339,11 @@ async function syncFromDb(){
       if(data.success) {
         dashboardMetrics = data.metrics || null;
         biggestMoves = data.biggestMoves || [];
-        if(data.settings && Number(data.settings.dashboardAnalyzeCount) > 0) {
-          dashboardAnalyzeCount = Number(data.settings.dashboardAnalyzeCount);
+        if(data.settings) {
+          if (Number(data.settings.dashboardAnalyzeCount) > 0) {
+            dashboardAnalyzeCount = Number(data.settings.dashboardAnalyzeCount);
+          }
+          defaultIsScheduled = !!data.settings.defaultIsScheduled;
         }
 
         if(data.tasks && data.tasks.length) {
@@ -349,6 +367,7 @@ async function syncFromDb(){
               keywords: kwList.length ? kwList : [t.targetKeyword || "General SEO"],
               locations: locList.length ? locList : [t.targetLocation || "Global"],
               prompt: t.promptTemplate || DEFAULT_PROMPT,
+              isScheduled: !!t.isScheduled,
               totalRuns: t.totalRuns || 0,
               latestRank: t.latestAverageRank != null ? Number(t.latestAverageRank) : null,
               previousRank: t.previousAverageRank != null ? Number(t.previousAverageRank) : null,
@@ -592,7 +611,10 @@ function renderAnalysisOutput(data) {
     ? (curPos === 51 || curPosStr.includes("50") ? "50+" : curPosStr)
     : (curPosStr === "–" ? "–" : `#${curPosStr}`);
   const projPos = prop(rankPred, "projectedPosition") ?? "–";
-  const projPosDisplay = projPos !== "–" && !String(projPos).startsWith("#") ? `#${projPos}` : projPos;
+  const projRange = prop(rankPred, "projectedRange");
+  const projPosDisplay = projRange
+    ? projRange
+    : (projPos !== "–" && !String(projPos).startsWith("#") ? `#${projPos}` : projPos);
   const intentFit = prop(target, "currentIntentFit") || "Moderate";
   const conf = prop(rankPred, "confidenceScore");
   const confText = typeof conf === 'number' ? (conf * 100).toFixed(0) + "%" : "–";
@@ -680,7 +702,7 @@ function renderAnalysisOutput(data) {
 function navHTML(active){
   return `
     <a href="#dashboard" class="${active==='dashboard'?'on':''}"><i class="ti ti-layout-dashboard"></i><span>Dashboard</span></a>
-    <a href="#tasks" class="${active!=='dashboard'?'on':''}"><i class="ti ti-list-check"></i><span>Tasks</span><span class="pill" style="margin-left:auto;background:var(--surface-2);">${tasks.length}</span></a>
+    <a href="#tasks" class="${active!=='dashboard'?'on':''}"><i class="ti ti-list-check"></i><span>Tasks</span><span class="pill" style="margin-left:auto;background:var(--surface-2);"></span></a>
   `;
 }
 
@@ -875,8 +897,8 @@ function initDashboardChart(){
   const gridColor = dark ? '#2c3853' : '#d9dfe8';
   const mutedColor = dark ? '#7c889d' : '#7a8699';
 
-  // Always show a 6-run window on X-axis: Run 1 to Run 6
-  const labels = ['Run 1', 'Run 2', 'Run 3', 'Run 4', 'Run 5', 'Run 6'];
+  // Show latest 4 unique runs on X-axis: Run 1 to Run 4
+  const labels = ['Run 1', 'Run 2', 'Run 3', 'Run 4'];
   const chartTasks = getConfiguredDashboardTasks().filter(t => t.recentRanks && t.recentRanks.length > 0);
 
   const datasets = chartTasks.map((t, idx) => {
@@ -977,8 +999,8 @@ function renderTaskOverviewRows(){
 
   tb.innerHTML = configuredTasks.map((t, idx) => {
     let ranks = t.recentRanks && t.recentRanks.length ? [...t.recentRanks] : (t.latestRank ? [t.latestRank] : []);
-    if (ranks.length > 6) {
-      ranks = ranks.slice(ranks.length - 6);
+    if (ranks.length > 4) {
+      ranks = ranks.slice(ranks.length - 4);
     }
 
     let latest = ranks.length ? ranks[ranks.length - 1] : "–";
@@ -1416,7 +1438,6 @@ async function renderReport(runId){
         <h3 style="font-size:15px;margin:0;font-weight:600;display:flex;align-items:center;gap:6px;">
           <i class="ti ti-sparkles" style="color:var(--c-accent);"></i> AI Competitive Gap Analysis &amp; Action Plan
         </h3>
-        <span class="pill" style="background:var(--c-accent-bg);color:var(--c-accent);">Powered by Google Gemini</span>
       </div>
       <div id="ragAnalysisSpinner" style="display:none;padding:24px 0;justify-content:center;align-items:center;gap:8px;">
         <span class="spin"></span> Analyzing competitors and predicting ranking impact...
@@ -1727,6 +1748,7 @@ function openTaskModal(t = null){
   $("#fKeyword").value = t ? t.keyword : "";
   $("#fLocation").value = t ? t.location : "";
   $("#fPrompt").value = t ? t.prompt : DEFAULT_PROMPT;
+  $("#fIsScheduled").checked = t ? !!t.isScheduled : defaultIsScheduled;
   $("#taskModal").classList.add("open");
   setTimeout(() => $("#fName").focus(), 40);
 }
@@ -1770,7 +1792,8 @@ $("#saveTask").onclick = async () => {
     location: loc,
     keywords: [kw],
     locations: [loc],
-    prompt: prompt || DEFAULT_PROMPT
+    prompt: prompt || DEFAULT_PROMPT,
+    isScheduled: $("#fIsScheduled").checked
   };
 
   const ok = await saveTask(taskPayload);
@@ -1797,34 +1820,76 @@ $("#runGo").onclick = async () => {
   }
 };
 
-document.addEventListener("click", e => {
+async function resolveTaskById(taskId){
+  const norm = id => String(id || "").toLowerCase();
+  let t = tasks.find(x => norm(x.id) === norm(taskId));
+  if (!t) {
+    await syncFromDb();
+    t = tasks.find(x => norm(x.id) === norm(taskId));
+  }
+  if (!t && taskId) {
+    try {
+      const res = await fetch(`/Dashboard/GetTaskDetail?id=${encodeURIComponent(taskId)}&page=1&pageSize=1`);
+      if (res.ok) {
+        const data = await res.json();
+        const raw = data.task;
+        if (raw) {
+          t = {
+            id: raw.taskId || taskId,
+            name: raw.taskName || raw.targetWebsite || "",
+            website: raw.targetWebsite || "",
+            email: raw.targetEmail || "",
+            keyword: raw.targetKeyword || "",
+            location: raw.targetLocation || "",
+            keywords: [raw.targetKeyword || ""].filter(Boolean),
+            locations: [raw.targetLocation || ""].filter(Boolean),
+            prompt: raw.promptTemplate || DEFAULT_PROMPT,
+            isScheduled: !!raw.isScheduled,
+            totalRuns: raw.totalRuns || 0
+          };
+          tasks.unshift(t);
+        }
+      }
+    } catch (err) {
+      console.warn("Direct task fetch failed:", err);
+    }
+  }
+  return t;
+}
+
+document.addEventListener("click", async e => {
   if(e.target.closest("[data-new]")) { openTaskModal(); return; }
   
   const ed = e.target.closest("[data-edit]");
   if(ed) {
     e.stopPropagation();
-    const t = tasks.find(x => x.id === ed.dataset.edit);
+    const t = await resolveTaskById(ed.dataset.edit);
     if(t) openTaskModal(t);
+    else toast("Could not load task details", true);
     return;
   }
 
   const rn = e.target.closest("[data-run]");
   if(rn) {
     e.stopPropagation();
-    openRunModal(rn.dataset.run);
+    const t = await resolveTaskById(rn.dataset.run);
+    if(t) openRunModal(t.id);
+    else toast("Could not load task details", true);
     return;
   }
 
   const dl = e.target.closest("[data-del]");
   if(dl) {
     e.stopPropagation();
-    const t = tasks.find(x => x.id === dl.dataset.del);
+    const t = await resolveTaskById(dl.dataset.del);
     if(t && confirm(`Are you sure you want to delete task "${t.name}"?`)) {
       removeTask(t.id).then(() => {
         toast("Task deleted");
         location.hash = "tasks";
         route();
       });
+    } else if (!t) {
+      toast("Could not load task details", true);
     }
     return;
   }
@@ -1892,14 +1957,19 @@ if(themeBtn) {
 
 async function openSettingsModal(){
   $("#fDashboardAnalyzeCount").value = dashboardAnalyzeCount;
+  $("#fDefaultIsScheduled").checked = defaultIsScheduled;
   $("#settingsModal").classList.add("open");
   try {
     const res = await fetch("/Dashboard/GetSettings");
     if (res.ok) {
       const data = await res.json();
-      if (data.success && Number(data.dashboardAnalyzeCount) > 0) {
-        dashboardAnalyzeCount = Number(data.dashboardAnalyzeCount);
-        $("#fDashboardAnalyzeCount").value = dashboardAnalyzeCount;
+      if (data.success) {
+        if (Number(data.dashboardAnalyzeCount) > 0) {
+          dashboardAnalyzeCount = Number(data.dashboardAnalyzeCount);
+          $("#fDashboardAnalyzeCount").value = dashboardAnalyzeCount;
+        }
+        defaultIsScheduled = !!data.defaultIsScheduled;
+        $("#fDefaultIsScheduled").checked = defaultIsScheduled;
       }
     }
   } catch (e) {
@@ -1916,16 +1986,17 @@ const saveSettingsBtn = $("#saveSettings");
 if (saveSettingsBtn) {
   saveSettingsBtn.onclick = async () => {
     const val = parseInt($("#fDashboardAnalyzeCount").value, 10);
-    if (isNaN(val) || val < 1 || val > 6) {
-      toast("Enter a value between 1 and 6", true);
+    if (isNaN(val) || val < 1 || val > 50) {
+      toast("Enter a value between 1 and 50", true);
       return $("#fDashboardAnalyzeCount").focus();
     }
+    const schedDefault = $("#fDefaultIsScheduled").checked;
     try {
       saveSettingsBtn.disabled = true;
       const res = await fetch("/Dashboard/SaveSettings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dashboardAnalyzeCount: val })
+        body: JSON.stringify({ dashboardAnalyzeCount: val, defaultIsScheduled: schedDefault })
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -1933,6 +2004,7 @@ if (saveSettingsBtn) {
         return;
       }
       dashboardAnalyzeCount = Number(data.dashboardAnalyzeCount);
+      defaultIsScheduled = !!data.defaultIsScheduled;
       closeModals();
       toast("Settings saved");
       if (location.hash === "" || location.hash === "#dashboard") {

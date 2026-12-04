@@ -10,7 +10,7 @@ namespace SeoInsight.Web.Repositories.Interfaces;
 public interface ISeoAuditRepository
 {
     // Task Operations (Including Edit & Soft Delete)
-    Task<IEnumerable<TaskSummaryProjection>> GetAllTasksAsync(CancellationToken ct = default);
+    Task<IEnumerable<TaskSummaryProjection>> GetAllTasksAsync(bool isFromDashboard = false, CancellationToken ct = default);
     Task<PagedResult<TaskSummaryProjection>> GetTasksPagedAsync(int page, int pageSize, CancellationToken ct = default);
     Task<TaskSummaryProjection?> GetTaskByIdAsync(Guid taskId, CancellationToken ct = default);
     Task<Guid> SaveTaskAsync(AuditTaskEntity task, CancellationToken ct = default);

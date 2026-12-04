@@ -27,7 +27,7 @@ public class PowerFlowController : ControllerBase
     public async Task<IActionResult> RunScheduledTasks(CancellationToken ct)
     {
         _logger.LogInformation("PowerFlow: Scheduled run requested");
-        var tasks = (await _auditRepository.GetAllTasksAsync(ct))
+        var tasks = (await _auditRepository.GetAllTasksAsync(false, ct))
             .Where(task => string.Equals(task.Status, "Active", StringComparison.OrdinalIgnoreCase))
             .ToList();
 

@@ -58,7 +58,7 @@ public class DashboardController : Controller
     [HttpGet]
     public async Task<IActionResult> GetDashboardState(CancellationToken ct)
     {
-        var taskList = (await _auditRepository.GetAllTasksAsync(ct)).ToList();
+        var taskList = (await _auditRepository.GetAllTasksAsync(true, ct)).ToList();
         var recentRanksMap = await _auditRepository.GetRecentRanksForAllTasksAsync(ct);
 
         int totalKeywords = 0;
@@ -74,7 +74,7 @@ public class DashboardController : Controller
         {
             if (recentRanksMap.TryGetValue(task.TaskId, out var ranks))
             {
-                task.RecentRanks = ranks;
+                task.RecentRanks = ranks.Count > 4 ? ranks.TakeLast(4).ToList() : ranks;
             }
             else if (task.LatestAverageRank.HasValue)
             {
@@ -154,6 +154,9 @@ public class DashboardController : Controller
             && parsedCount > 0
                 ? parsedCount
                 : 6;
+        bool defaultIsScheduled = settingsMap.TryGetValue("default_is_scheduled", out var schedStr)
+            && bool.TryParse(schedStr, out var parsedSched)
+            && parsedSched;
 
         return Ok(new
         {
@@ -163,7 +166,8 @@ public class DashboardController : Controller
             biggestMoves,
             settings = new
             {
-                dashboardAnalyzeCount
+                dashboardAnalyzeCount,
+                defaultIsScheduled
             }
         });
     }
@@ -177,11 +181,15 @@ public class DashboardController : Controller
             && parsedCount > 0
                 ? parsedCount
                 : 6;
+        bool defaultIsScheduled = settingsMap.TryGetValue("default_is_scheduled", out var schedStr)
+            && bool.TryParse(schedStr, out var parsedSched)
+            && parsedSched;
 
         return Ok(new
         {
             success = true,
-            dashboardAnalyzeCount
+            dashboardAnalyzeCount,
+            defaultIsScheduled
         });
     }
 
@@ -203,10 +211,20 @@ public class DashboardController : Controller
             "Number of latest tasks/analyzers (ordered by created_at DESC) to display in Dashboard Average Rank chart and Tasks Overview.",
             ct);
 
+        bool defaultIsScheduled = payload.TryGetProperty("defaultIsScheduled", out var schedProp)
+            && (schedProp.ValueKind == JsonValueKind.True || (schedProp.ValueKind == JsonValueKind.String && bool.TryParse(schedProp.GetString(), out var b) && b));
+
+        await _auditRepository.SaveDashboardSettingAsync(
+            "default_is_scheduled",
+            defaultIsScheduled ? "true" : "false",
+            "Default isScheduled boolean value applied when creating a new task.",
+            ct);
+
         return Ok(new
         {
             success = true,
-            dashboardAnalyzeCount = count
+            dashboardAnalyzeCount = count,
+            defaultIsScheduled
         });
     }
 
@@ -345,7 +363,7 @@ public class DashboardController : Controller
         }
         else
         {
-            var allTasks = await _auditRepository.GetAllTasksAsync(ct);
+            var allTasks = await _auditRepository.GetAllTasksAsync(false, ct);
             var existingTask = allTasks.FirstOrDefault(t =>
                 t.TargetWebsite.Equals(request.Website, StringComparison.OrdinalIgnoreCase) ||
                 t.TaskName.Equals(request.TaskName, StringComparison.OrdinalIgnoreCase));
@@ -536,8 +554,21 @@ public class DashboardController : Controller
         };
         report.KeywordResults.Add(kwResult);
 
-        // 3. Add competitors linked to runId (up to top 10 unique positions from traversed pages)
-        foreach (var comp in serp.OrganicResults.OrderBy(c => c.Position).Take(10))
+        // 3. Add competitors linked to runId:
+        //    - If 50+ (not found): top 10 organic results
+        //    - If found on page 1 (loop 0): results up to the matched position
+        //    - If found on loop 1..4 (pos > 10): loop 0 (top 10) + the matched ownItem position
+        var selectedCompetitors = serp.OrganicResults
+            .OrderBy(c => c.Position)
+            .Take(10)
+            .ToList();
+
+        if (ownItem != null && !selectedCompetitors.Any(c => c.IsOwnDomain))
+        {
+            selectedCompetitors.Add(ownItem);
+        }
+
+        foreach (var comp in selectedCompetitors)
         {
             competitorsToSave.Add(new SerpCompetitorEntity
             {
@@ -900,7 +931,7 @@ public class DashboardController : Controller
             }
             else
             {
-                var allTasks = await _auditRepository.GetAllTasksAsync(ct);
+                var allTasks = await _auditRepository.GetAllTasksAsync(false, ct);
                 var matched = allTasks.FirstOrDefault(t =>
                     t.TargetWebsite.Contains(ragInput.TargetWebsite, StringComparison.OrdinalIgnoreCase));
                 taskIdMatchedFromDb = matched != null;
@@ -1100,6 +1131,20 @@ public class DashboardController : Controller
                 locList.Add(targetLocation);
             }
 
+            bool isScheduled;
+            if (task.TryGetProperty("isScheduled", out var schedProp) &&
+                (schedProp.ValueKind == JsonValueKind.True || schedProp.ValueKind == JsonValueKind.False))
+            {
+                isScheduled = schedProp.GetBoolean();
+            }
+            else
+            {
+                var settingsMap = await _auditRepository.GetDashboardSettingsAsync(ct);
+                isScheduled = settingsMap.TryGetValue("default_is_scheduled", out var sVal)
+                    && bool.TryParse(sVal, out var parsedSched)
+                    && parsedSched;
+            }
+
             var entity = new AuditTaskEntity
             {
                 TaskId = taskId,
@@ -1113,6 +1158,7 @@ public class DashboardController : Controller
                 PromptTemplate = prompt,
                 CheckEngine = "live-serp-rag",
                 RepeatsPerRun = 1,
+                IsScheduled = isScheduled,
                 Status = "Active",
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow,

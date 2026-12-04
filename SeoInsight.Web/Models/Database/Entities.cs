@@ -13,6 +13,7 @@ public sealed class AuditTaskEntity
     public string? PromptTemplate { get; set; }
     public string CheckEngine { get; set; } = "live-serp-rag";
     public int RepeatsPerRun { get; set; } = 1;
+    public bool IsScheduled { get; set; } = false;
     public string Status { get; set; } = "Active";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
