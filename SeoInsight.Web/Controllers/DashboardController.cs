@@ -306,7 +306,7 @@ public class DashboardController : Controller
     [HttpPost]
     public Task<IActionResult> RunSerpAnalysis([FromBody] RunTaskRequest request, CancellationToken ct)
     {
-        return RunSerpAnalysisAsync(request, skipApprovalTrigger: false, ct);
+        return RunSerpAnalysisAsync(request, skipApprovalTrigger: true, ct);
     }
 
     internal Task<IActionResult> RunScheduledSerpAnalysisAsync(RunTaskRequest request, CancellationToken ct)
