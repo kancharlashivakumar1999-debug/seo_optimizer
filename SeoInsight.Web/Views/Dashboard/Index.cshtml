@@ -195,7 +195,7 @@
     </div>
     <div class="modal-f">
       <button class="btn" data-close>Cancel</button>
-      <button class="btn primary" id="saveTask">Create task</button>
+      <button class="btn primary" id="saveTask">{action}</button>
     </div>
   </div>
 </div>
@@ -1756,6 +1756,9 @@ let currentRunTaskId = null;
 function openTaskModal(t = null){
   editTaskId = t ? t.id : null;
   $("#tmTitle").innerHTML = `<i class="ti ti-${t ? 'edit' : 'plus'}"></i> ${t ? 'Edit ranking task' : 'New ranking task'}`;
+  // Dynamically update action button
+  $("#saveTask").textContent = t ? "Update task" : "Create task";
+
   $("#fName").value = t ? t.name : "";
   $("#fSite").value = t ? t.website : "";
   $("#fEmail").value = t ? (t.email || "") : "";
