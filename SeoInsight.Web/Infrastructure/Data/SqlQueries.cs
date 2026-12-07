@@ -39,12 +39,19 @@ public static class SqlQueries
 
     public const string GetTaskDetailsForDashboard = @"
 WITH latest_5_tasks AS (
-    SELECT task_id
+   SELECT task_id
+FROM (
+    SELECT
+        task_id,
+        MAX(created_at) AS latest_created_at
     FROM public.task_runs
+    WHERE average_rank IS NOT NULL
+      AND average_rank <> 0
     GROUP BY task_id
     HAVING COUNT(*) > 1
-    ORDER BY MAX(created_at) DESC
-    LIMIT @limit
+) AS latest_runs
+ORDER BY latest_created_at DESC
+LIMIT  @limit
 )
 SELECT 
     t.task_id AS TaskId,

@@ -325,11 +325,25 @@ let chartFocusIndex = null;
 
 function getConfiguredDashboardTasks(){
   const limit = Number(dashboardAnalyzeCount) > 0 ? Number(dashboardAnalyzeCount) : 6;
-  return tasks.filter(t => (t.totalRuns || 0) > 1).slice(0, limit);
+  return tasks
+    .filter(t => (t.totalRuns || 0) > 1)
+    .slice(0, limit)
+    .map((t, idx) => ({ ...t, color: getDistinctColor(idx), dash: DASH_PATTERNS[idx % DASH_PATTERNS.length] }));
 }
 
-const THEME_COLORS = ['#2a78d6', '#eb6834', '#199e70', '#c98500', '#827dbd', '#d55181', '#3bbd8c', '#5598e7'];
+const THEME_COLORS = [
+  '#2a78d6', '#eb6834', '#199e70', '#c98500',
+  '#827dbd', '#d55181', '#00a3bf', '#6554c0',
+  '#de350b', '#00875a', '#ff991f', '#0052cc',
+  '#974f0c', '#403294', '#00b8d9', '#36b37e'
+];
 const DASH_PATTERNS = [[], [6, 4], [2, 3], [10, 3, 2, 3], [4, 4], [8, 4], [3, 3], []];
+
+function getDistinctColor(idx){
+  if (idx < THEME_COLORS.length) return THEME_COLORS[idx];
+  const hue = Math.round((idx * 137.508) % 360);
+  return `hsl(${hue}, 70%, 48%)`;
+}
 
 async function syncFromDb(){
   try {
@@ -373,7 +387,7 @@ async function syncFromDb(){
               previousRank: t.previousAverageRank != null ? Number(t.previousAverageRank) : null,
               lastRunAt: t.lastRunAt || t.updatedAt || t.createdAt,
               recentRanks: ranks,
-              color: THEME_COLORS[idx % THEME_COLORS.length],
+              color: getDistinctColor(idx),
               dash: DASH_PATTERNS[idx % DASH_PATTERNS.length]
             };
           });
@@ -858,7 +872,7 @@ function renderDashboard(){
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
         <div>
           <p style="font-size:15px;font-weight:600;margin:0">Recent run reports</p>
-          <p class="c-lbl" style="margin-top:2px;">Open a row for the detailed report and Gemini RAG analysis</p>
+         <!-- <p class="c-lbl" style="margin-top:2px;">Open a row for the detailed report and Gemini RAG analysis</p> -->
         </div>
         <select id="taskFilterSelect" style="font-size:12px;height:28px;width:auto;padding:2px 8px;border-radius:6px;border:1px solid var(--line);">
           <option value="">All tasks</option>
