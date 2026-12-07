@@ -87,7 +87,7 @@ public class PowerFlowController : ControllerBase
                 bool taskSucceeded = true;
                 foreach (var ragInput in serpResult.RagInputs)
                 {
-                    var analysisResult = await _dashboardController.StartAnalyzing(ragInput, ct);
+                    var analysisResult = await _dashboardController.StartAnalyzing(ragInput,true, ct);
                     if (analysisResult is OkObjectResult analysis)
                     {
                         analyses.Add(analysis.Value!);
@@ -213,7 +213,7 @@ public class PowerFlowController : ControllerBase
     public async Task<IActionResult> StartAnalyzing([FromBody] RagInputDto ragInput, CancellationToken ct)
     {
         _logger.LogInformation("PowerFlow: StartAnalyzing/StartAnalyzer requested for task {TaskId}", ragInput?.TaskId);
-        return await _dashboardController.StartAnalyzing(ragInput!, ct);
+        return await _dashboardController.StartAnalyzing(ragInput!,true, ct);
     }
 
     [HttpGet("runs/{id:guid}")]
@@ -304,7 +304,7 @@ public class PowerFlowController : ControllerBase
             return StatusCode(500, new { message = "Failed to build RAG input payload for StartAnalyzing." });
         }
 
-        return await _dashboardController.StartAnalyzing(ragInput, ct);
+        return await _dashboardController.StartAnalyzing(ragInput, true, ct);
     }
 
     public sealed class RunTaskByIdRequest

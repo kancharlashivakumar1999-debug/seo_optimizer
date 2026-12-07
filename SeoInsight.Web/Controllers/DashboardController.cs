@@ -731,7 +731,7 @@ public class DashboardController : Controller
     }
 
     [HttpPost]
-    public async Task<IActionResult> StartAnalyzing([FromBody] RagInputDto ragInput, CancellationToken ct)
+    public async Task<IActionResult> StartAnalyzing([FromBody] RagInputDto ragInput, bool skipApprovalTrigger = false, CancellationToken ct = default)
     {
         Guid? dedupRunId = ragInput != null && Guid.TryParse(ragInput.RunId, out var rid) && rid != Guid.Empty ? rid : null;
         Guid? initialTaskId = ragInput != null && Guid.TryParse(ragInput.TaskId, out var tid) && tid != Guid.Empty ? tid : null;
@@ -844,7 +844,7 @@ public class DashboardController : Controller
 
         try
         {
-            return await ExecuteAnalysisAsync(ragInput, trace, ct);
+            return await ExecuteAnalysisAsync(ragInput, trace, skipApprovalTrigger, ct);
         }
         finally
         {
@@ -852,7 +852,7 @@ public class DashboardController : Controller
         }
     }
 
-    private async Task<IActionResult> ExecuteAnalysisAsync(RagInputDto ragInput, MethodAuditTrace trace, CancellationToken ct)
+    private async Task<IActionResult> ExecuteAnalysisAsync(RagInputDto ragInput, MethodAuditTrace trace, bool skipApprovalTrigger = false, CancellationToken ct = default)
     {
         SeoAnalysisOutputDto analysisResult;
         var ragSw = Stopwatch.StartNew();
@@ -1006,7 +1006,8 @@ public class DashboardController : Controller
                 ct: ct);
             throw new InvalidOperationException($"Unable to save RAG analysis output into database: {ex.Message}", ex);
         }
-
+        if (!skipApprovalTrigger) 
+        { 
         var hookSw = Stopwatch.StartNew();
         var doneInfo = await ResolveTaskInfoAsync(ragInput.TaskId, ragInput.TargetWebsite, string.Empty, ct);
         await _webhook.SendAsync(new AnalysisCompletedWebhookPayload
@@ -1030,7 +1031,8 @@ public class DashboardController : Controller
             new { taskName = doneInfo.Name, hasUserEmail = !string.IsNullOrWhiteSpace(doneInfo.Email) },
             durationMs: hookSw.ElapsedMilliseconds,
             ct: ct);
-
+        }
+        
         await _methodAudit.LogStepAsync(
             trace,
             "CompleteStartAnalyzing",
