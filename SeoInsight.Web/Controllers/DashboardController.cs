@@ -1051,6 +1051,7 @@ public class DashboardController : Controller
         return Ok(new
         {
             success = true,
+            runId = ragInput.RunId,
             traceId = trace.TraceId,
             analysis = analysisResult
         });
