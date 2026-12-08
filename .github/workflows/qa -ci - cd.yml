@@ -1,0 +1,69 @@
+name: QA CI/CD (Build, Test & Deploy to Render)
+
+on:
+  push:
+    branches:
+      - qa
+  pull_request:
+    branches:
+      - qa
+  workflow_dispatch:
+
+concurrency:
+  group: qa -ci - cd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (.NET 8 Release)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: |
+          dotnet restore SeoInsight.Web/SeoInsight.Web.csproj
+          dotnet restore SeoInsight.Tests/SeoInsight.Tests.csproj
+
+      - name: Build in Release configuration
+        run: dotnet build SeoInsight.Tests/SeoInsight.Tests.csproj -c Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test SeoInsight.Tests/SeoInsight.Tests.csproj -c Release --no-build --verbosity normal
+
+      - name: Verify publish output
+        run: dotnet publish SeoInsight.Web/SeoInsight.Web.csproj -c Release -o ./artifacts/publish --no-restore /p:UseAppHost=false
+
+  deploy-render-qa:
+    name: Trigger Render QA Deploy
+    needs: build-and-test
+    if: github.ref == 'refs/heads/qa' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    env:
+      RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_QA_DEPLOYWEBHOOK }}
+
+    steps:
+      - name: Validate Render QA Webhook secret
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "::error::Missing GitHub repository secret 'RENDER_QA_DEPLOYWEBHOOK'. Add your RENDER_QA_DEPLOYWEBHOOK URL under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Trigger Render QA deployment via Webhook
+        run: |
+          http_code=$(curl -sS -o response.txt -w "%{http_code}" -X POST "$RENDER_DEPLOY_HOOK")
+          cat response.txt
+          echo ""
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            echo "::error::Render QA Webhook failed with HTTP status $http_code"
+            exit 1
+          fi
+          echo "Render QA deployment triggered successfully (HTTP $http_code)."
