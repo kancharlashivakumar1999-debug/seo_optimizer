@@ -1053,6 +1053,7 @@ public class DashboardController : Controller
             success = true,
             runId = ragInput.RunId,
             traceId = trace.TraceId,
+            currentPosition = (string.IsNullOrEmpty(analysisResult.RankPrediction?.BaselinePosition) ||  analysisResult.RankPrediction?.BaselinePosition == "50" ) ? "50+" : analysisResult.RankPrediction?.BaselinePosition.ToString(),
             analysis = analysisResult
         });
     }
