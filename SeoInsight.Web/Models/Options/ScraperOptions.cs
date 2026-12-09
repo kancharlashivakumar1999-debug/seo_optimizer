@@ -18,5 +18,5 @@ public sealed class ScraperOptions
     public int TimeoutSeconds { get; set; } = 20;
 
     [Range(1000, 10000000)]
-    public int MaxContentLength { get; set; } = 500000;
+    public int MaxContentLength { get; set; } = 2000000;
 }

@@ -68,6 +68,7 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
             client.Timeout = Timeout.InfiniteTimeSpan;
         })
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
         .AddPolicyHandler(retryPolicy)
         .AddPolicyHandler(defaultTimeoutPolicy);
 
