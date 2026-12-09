@@ -92,10 +92,10 @@ public class UnitTest1
         });
 
         Assert.Contains("Do not silently correct or rewrite the query", prompt);
-        Assert.Contains("Report objective: use this run's target-page and competitor evidence", prompt);
+        Assert.Contains("Report objective: Analyze whether the target URL is ranking for the submitted keyword and location", prompt);
         Assert.Contains("the exact recommended change to the target", prompt);
-        Assert.Contains("summarize each supplied competitor's observed rank", prompt);
-        Assert.Contains("currentIntentFit\": \"Poor | Moderate | High | Unassessed", prompt);
+        Assert.Contains("Compare this target only with supplied competitors whose listings are relevant to the exact query", prompt);
+        Assert.Contains("currentIntentFit\": \"Poor | Moderate | High", prompt);
         Assert.Contains("broad positions 41-50 directional range", prompt);
         Assert.DoesNotContain("confidenceScore\": <dynamic decimal between 0.50 and 0.95", prompt);
     }
@@ -138,19 +138,19 @@ public class UnitTest1
     }
 
     [Fact]
-    public async Task TestRunCompetitiveAnalysisAsync_OverridesUnsupportedGeminiClaimsWithoutTargetPageChunks()
+    public async Task TestRunCompetitiveAnalysisAsync_WhenTargetPageChunksAreMissing_PreservesGeminiResultAndRecordsEvidenceGap()
     {
         var generatedResult = new SeoAnalysisOutputDto
         {
-            TargetAnalysis = new TargetAnalysisDto { TargetUrl = "https://sparity.com", CurrentIntentFit = "Moderate", OverallDrawbackSummary = "The page mentions BIport on Reddit." },
-            GapAnalysis = new GapAnalysisDto { CompetitorAdvantages = ["Competitors have more authority and better product pages."] },
-            CompetitorDeepDive = [new CompetitorDeepDiveDto { CompetitorName = "Example", WhyTheyAreAhead = "They have better authority." }],
+            TargetAnalysis = new TargetAnalysisDto { TargetUrl = "https://sparity.com", CurrentIntentFit = "Moderate", OverallDrawbackSummary = "Gemini analysis based on supplied SERP evidence." },
+            GapAnalysis = new GapAnalysisDto { CompetitorAdvantages = ["SERP observation from the generated analysis."] },
+            CompetitorDeepDive = [new CompetitorDeepDiveDto { CompetitorName = "Example", WhyTheyAreAhead = "Observed listing at rank one." }],
             RecommendedModifications = new RecommendedModificationsDto
             {
                 TitleTag = new TagRecommendationDto { Recommended = "Tableau Migration | Sparity" },
-                MetaDescription = new TagRecommendationDto { Recommended = "Migrate with BIport." },
+                MetaDescription = new TagRecommendationDto { Recommended = "Migrate with verified expertise." },
                 H1 = "Migration guide",
-                StructuralChanges = [new StructuralChangeDto { Section = "New tool comparison" }]
+                StructuralChanges = [new StructuralChangeDto { Section = "Migration process" }]
             },
             RankPrediction = new RankPredictionDto
             {
@@ -192,15 +192,13 @@ public class UnitTest1
         });
 
         Assert.Equal(targetArticleUrl, result.TargetAnalysis!.TargetUrl);
-        Assert.Equal("Unassessed (evidence-only fallback)", result.TargetAnalysis.CurrentIntentFit);
-        Assert.Contains("No verified target-page content or crawl diagnostic was provided", result.TargetAnalysis.OverallDrawbackSummary);
-        Assert.DoesNotContain("Reddit", result.TargetAnalysis.OverallDrawbackSummary, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("Not estimated: target-page evidence is unavailable", result.RankPrediction!.ProjectedRange);
-        Assert.Equal("Not estimated until the target page is verified and changes are defined", result.RankPrediction.TimelineWeeks);
-        Assert.Equal("Pending verified target-page crawl", result.RecommendedModifications!.TitleTag!.Recommended);
-        Assert.Empty(result.RecommendedModifications.StructuralChanges);
-        Assert.All(result.GapAnalysis!.CompetitorAdvantages, item => Assert.Contains("SERP observation only", item));
-        Assert.DoesNotContain("authority", string.Join(" ", result.GapAnalysis.CompetitorAdvantages), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("tableau migration", result.TargetAnalysis.TargetKeyword);
+        Assert.Equal("Moderate", result.TargetAnalysis.CurrentIntentFit);
+        Assert.Equal("Gemini analysis based on supplied SERP evidence.", result.TargetAnalysis.OverallDrawbackSummary);
+        Assert.Contains(result.TargetAnalysis.InsufficientEvidence, item => item.Contains("Target-page excerpts were not available", StringComparison.Ordinal));
+        Assert.Equal("SERP observation from the generated analysis.", Assert.Single(result.GapAnalysis!.CompetitorAdvantages));
+        Assert.Equal("Tableau Migration | Sparity", result.RecommendedModifications!.TitleTag!.Recommended);
+        Assert.Equal("6", result.RankPrediction!.BaselinePosition);
     }
 
     [Fact]
