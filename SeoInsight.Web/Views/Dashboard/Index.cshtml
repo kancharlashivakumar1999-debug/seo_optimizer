@@ -630,10 +630,9 @@ function renderAnalysisOutput(data) {
     : (curPosStr === "–" ? "–" : `#${curPosStr}`);
   const projPos = prop(rankPred, "projectedPosition") ?? "–";
   const projRange = prop(rankPred, "projectedRange");
-  const hasRankEstimate = !String(projRange || "").toLowerCase().startsWith("not estimated");
-  const projPosDisplay = hasRankEstimate && projPos !== "–"
-    ? (String(projPos).startsWith("#") ? projPos : `#${projPos}`)
-    : (projRange || "–");
+  const projPosDisplay = projRange
+    ? projRange
+    : (projPos !== "–" ? (String(projPos).startsWith("#") ? projPos : `#${projPos}`) : "–");
   const intentFit = prop(target, "currentIntentFit") || "Moderate";
   const conf = prop(rankPred, "confidenceScore");
   const confText = typeof conf === 'number' ? (conf * 100).toFixed(0) + "%" : "–";
