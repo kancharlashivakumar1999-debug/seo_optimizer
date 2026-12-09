@@ -59,19 +59,14 @@ public sealed class RagAnalysisService : IRagAnalysisService
 
         if (string.IsNullOrWhiteSpace(opt.ApiKey))
         {
-            _logger.LogInformation("Google Gemini API Key not configured. Generating realistic grounded analysis based on empirical RAG input.");
-            return await ReturnGroundedFallbackAsync(
-                ragInput, opt.ChatModel, apiKeyConfigured: false, httpStatusCode: null,
-                responseLength: 0, fallbackReason: "MissingApiKey",
-                "Google Gemini API key not configured; used empirical grounded fallback.",
-                ct: ct);
+            throw new InvalidOperationException("Google Gemini API key is not configured; analysis was not generated.");
         }
 
         var apiSw = Stopwatch.StartNew();
+        var modelName = string.IsNullOrWhiteSpace(opt.ChatModel) ? "gemini-3.5-flash-lite" : opt.ChatModel;
         try
         {
             var client = _httpClientFactory.CreateClient("GoogleGeminiClient");
-            var modelName = string.IsNullOrWhiteSpace(opt.ChatModel) ? "gemini-3.5-flash-lite" : opt.ChatModel;
             var requestUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{modelName}:generateContent?key={opt.ApiKey}";
 
             var requestPayload = new
@@ -101,140 +96,85 @@ public sealed class RagAnalysisService : IRagAnalysisService
                 }
             };
 
-            var content = new StringContent(JsonSerializer.Serialize(requestPayload), Encoding.UTF8, "application/json");
+            using var content = new StringContent(JsonSerializer.Serialize(requestPayload), Encoding.UTF8, "application/json");
             _logger.LogInformation("Executing Google Gemini API call ({Model}) for Principal SEO analysis...", modelName);
 
-            var response = await client.PostAsync(requestUrl, content, ct);
-            apiSw.Stop();
-
+            using var response = await client.PostAsync(requestUrl, content, ct);
             if (!response.IsSuccessStatusCode)
             {
-                var err = await response.Content.ReadAsStringAsync(ct);
-                _logger.LogWarning("Google Gemini API returned status {StatusCode}: {Error}. Falling back to grounded empirical analysis.", response.StatusCode, err);
-                return await ReturnGroundedFallbackAsync(
-                    ragInput, modelName, apiKeyConfigured: true, httpStatusCode: (int)response.StatusCode,
-                    responseLength: err?.Length ?? 0, fallbackReason: $"HttpStatus_{(int)response.StatusCode}",
-                    $"Google Gemini API returned HTTP {(int)response.StatusCode}; used empirical grounded fallback.",
-                    durationMs: apiSw.ElapsedMilliseconds, ct: ct);
+                var errorContent = await response.Content.ReadAsStringAsync(ct);
+                _logger.LogWarning("Google Gemini API returned status {StatusCode}: {Error}", response.StatusCode, errorContent);
+                throw new HttpRequestException(
+                    $"Google Gemini API returned HTTP {(int)response.StatusCode} ({response.StatusCode}): {errorContent}",
+                    null,
+                    response.StatusCode);
             }
 
             var responseJson = await response.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(responseJson);
             var root = doc.RootElement;
 
-            if (root.TryGetProperty("candidates", out var candidates) && candidates.GetArrayLength() > 0)
+            if (!root.TryGetProperty("candidates", out var candidates) ||
+                candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() == 0)
             {
-                var firstCandidate = candidates[0];
-                if (firstCandidate.TryGetProperty("content", out var candidateContent) &&
-                    candidateContent.TryGetProperty("parts", out var parts) && parts.GetArrayLength() > 0)
-                {
-                    var generatedText = parts[0].TryGetProperty("text", out var tProp) ? tProp.GetString() : null;
-
-                    if (!string.IsNullOrWhiteSpace(generatedText))
-                    {
-                        var jsonOptions = new JsonSerializerOptions
-                        {
-                            PropertyNameCaseInsensitive = true
-                        };
-                        jsonOptions.Converters.Add(new SeoInsight.Web.Infrastructure.Data.FlexibleDoubleConverter());
-
-                        var parsedResult = JsonSerializer.Deserialize<SeoAnalysisOutputDto>(generatedText, jsonOptions);
-
-                        if (parsedResult != null)
-                        {
-                            NormalizeRankPrediction(parsedResult, ragInput);
-                            ApplyMissingTargetPageEvidenceSafeguards(parsedResult, ragInput);
-                            _logger.LogInformation("Successfully parsed Google Gemini SEO analysis output.");
-                            if (_methodAudit != null)
-                            {
-                                await _methodAudit.LogActiveStepAsync(
-                                    "GeminiApiCall",
-                                    "Success",
-                                    $"Google Gemini ({modelName}) returned valid structured SEO analysis.",
-                                    BuildAccuracySummary(modelName, apiKeyConfigured: true, httpStatusCode: (int)response.StatusCode, responseLength: responseJson.Length, usedFallback: false, fallbackReason: null, parsedResult),
-                                    durationMs: apiSw.ElapsedMilliseconds,
-                                    ct: ct);
-                            }
-                            return parsedResult;
-                        }
-                    }
-                }
+                throw new InvalidOperationException("Google Gemini response did not contain any analysis candidates.");
             }
 
-            return await ReturnGroundedFallbackAsync(
-                ragInput, modelName, apiKeyConfigured: true, httpStatusCode: (int)response.StatusCode,
-                responseLength: responseJson.Length, fallbackReason: "UnparseableLlmResponse",
-                "Google Gemini response lacked parseable analysis payload; used empirical grounded fallback.",
-                durationMs: apiSw.ElapsedMilliseconds, ct: ct);
+            var firstCandidate = candidates[0];
+            if (!firstCandidate.TryGetProperty("content", out var candidateContent) ||
+                !candidateContent.TryGetProperty("parts", out var parts) ||
+                parts.ValueKind != JsonValueKind.Array || parts.GetArrayLength() == 0 ||
+                !parts[0].TryGetProperty("text", out var textProperty) ||
+                string.IsNullOrWhiteSpace(textProperty.GetString()))
+            {
+                throw new InvalidOperationException("Google Gemini response did not contain analysis text.");
+            }
+
+            var jsonOptions = new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            };
+            jsonOptions.Converters.Add(new SeoInsight.Web.Infrastructure.Data.FlexibleDoubleConverter());
+
+            var parsedResult = JsonSerializer.Deserialize<SeoAnalysisOutputDto>(textProperty.GetString()!, jsonOptions);
+            if (parsedResult == null)
+            {
+                throw new InvalidOperationException("Google Gemini returned an empty analysis payload.");
+            }
+
+            NormalizeRankPrediction(parsedResult, ragInput);
+            ApplyMissingTargetPageEvidenceSafeguards(parsedResult, ragInput);
+            apiSw.Stop();
+            _logger.LogInformation("Successfully parsed Google Gemini SEO analysis output.");
+            if (_methodAudit != null)
+            {
+                await _methodAudit.LogActiveStepAsync(
+                    "GeminiApiCall",
+                    "Success",
+                    $"Google Gemini ({modelName}) returned valid structured SEO analysis.",
+                    BuildAccuracySummary(modelName, (int)response.StatusCode, responseJson.Length, parsedResult),
+                    durationMs: apiSw.ElapsedMilliseconds,
+                    ct: ct);
+            }
+            return parsedResult;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             apiSw.Stop();
-            _logger.LogWarning(ex, "Google Gemini API call failed. Returning grounded empirical analysis.");
-            return await ReturnGroundedFallbackAsync(
-                ragInput, opt.ChatModel, apiKeyConfigured: true, httpStatusCode: null,
-                responseLength: 0, fallbackReason: ex.GetType().Name,
-                $"Google Gemini API call threw {ex.GetType().Name}; used empirical grounded fallback.",
-                exception: ex, durationMs: apiSw.ElapsedMilliseconds, ct: ct);
+            _logger.LogError(ex, "Google Gemini analysis request failed for model {Model}.", modelName);
+            throw;
         }
     }
-
-    private async Task<SeoAnalysisOutputDto> ReturnGroundedFallbackAsync(
-        RagInputDto ragInput,
-        string modelName,
-        bool apiKeyConfigured,
-        int? httpStatusCode,
-        int responseLength,
-        string fallbackReason,
-        string auditMessage,
-        Exception? exception = null,
-        long? durationMs = null,
-        CancellationToken ct = default)
-    {
-        var fallback = GenerateGroundedFallback(ragInput);
-        NormalizeRankPrediction(fallback, ragInput);
-        ApplyMissingTargetPageEvidenceSafeguards(fallback, ragInput);
-        if (fallback.TargetAnalysis != null)
-        {
-            fallback.TargetAnalysis.OverallDrawbackSummary += $" AI analysis fallback reason: {DescribeFallbackReason(fallbackReason)}.";
-        }
-        if (_methodAudit != null)
-        {
-            await _methodAudit.LogActiveStepAsync(
-                "GeminiApiCall",
-                "Warning",
-                auditMessage,
-                BuildAccuracySummary(modelName, apiKeyConfigured, httpStatusCode, responseLength, usedFallback: true, fallbackReason, fallback),
-                exception: exception,
-                durationMs: durationMs,
-                ct: ct);
-        }
-        return fallback;
-    }
-
-    private static string DescribeFallbackReason(string fallbackReason) => fallbackReason switch
-    {
-        "MissingApiKey" => "Gemini API key is not configured",
-        "UnparseableLlmResponse" => "Gemini returned a response that did not match the report schema",
-        _ when fallbackReason.StartsWith("HttpStatus_", StringComparison.Ordinal) => $"Gemini returned HTTP {fallbackReason["HttpStatus_".Length..]}",
-        _ => $"Gemini request failed ({fallbackReason})"
-    };
 
     private static object BuildAccuracySummary(
         string modelName,
-        bool apiKeyConfigured,
-        int? httpStatusCode,
+        int httpStatusCode,
         int responseLength,
-        bool usedFallback,
-        string? fallbackReason,
         SeoAnalysisOutputDto output) => new
         {
             model = modelName,
-            apiKeyConfigured,
             httpStatusCode,
             responseLength,
-            usedFallback,
-            fallbackReason,
             baselinePosition = output.RankPrediction?.BaselinePosition,
             projectedPosition = output.RankPrediction?.ProjectedPosition,
             confidenceScore = output.RankPrediction?.ConfidenceScore,

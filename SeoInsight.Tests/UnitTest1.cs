@@ -101,50 +101,7 @@ public class UnitTest1
     }
 
     [Fact]
-    public async Task TestRunCompetitiveAnalysisAsync_WhenApiKeyMissingAndRanked_ProvidesDirectionalEstimateAndCompetitorLedActions()
-    {
-        var options = new Mock<Microsoft.Extensions.Options.IOptionsMonitor<GoogleGeminiOptions>>();
-        options.SetupGet(o => o.CurrentValue).Returns(new GoogleGeminiOptions());
-        var service = new RagAnalysisService(
-            Mock.Of<IHttpClientFactory>(),
-            options.Object,
-            Mock.Of<ILogger<RagAnalysisService>>());
-
-        var result = await service.RunCompetitiveAnalysisAsync(new RagInputDto
-        {
-            Keyword = "tableau to power bi migration tool",
-            Location = "India",
-            TargetWebsite = "sparity.com",
-            TargetPageUrl = "https://sparity.com/blog/migration",
-            OwnRankPosition = 6,
-            IngestedChunks =
-            [
-                new RagChunkDto { Source = "own", Url = "https://sparity.com/blog/migration", Text = "Verified Tableau to Power BI migration guide content." }
-            ],
-            TopCompetitors =
-            [
-                new RagCompetitorItemDto { Position = 1, Domain = "example.com", Title = "Tableau to Power BI Migration", Snippet = "Migration service and expert guidance." },
-                new RagCompetitorItemDto { Position = 2, Domain = "tools.example", Title = "Migration Tool", Snippet = "Convert Tableau workbooks." },
-                new RagCompetitorItemDto { Position = 4, Domain = "guide.example", Title = "Tableau Migration Guide", Snippet = "Assessment, mapping, validation, and governance." },
-                new RagCompetitorItemDto { Position = 6, Domain = "sparity.com", Url = "https://sparity.com/blog/migration", Title = "Tableau to Power BI Migration: The Comprehensive Guide", IsTargetSite = true }
-            ]
-        });
-
-        Assert.Equal("6", result.RankPrediction!.BaselinePosition);
-        Assert.Equal("Positions 4 - 5", result.RankPrediction.ProjectedRange);
-        Assert.Equal(4.5, result.RankPrediction.ProjectedPosition);
-        Assert.Contains("directional estimate", result.RankPrediction.TimelineWeeks);
-        Assert.Equal("Moderate", result.TargetAnalysis!.CurrentIntentFit);
-        Assert.Equal("Tableau to Power BI Migration | Sparity", result.RecommendedModifications!.TitleTag!.Recommended);
-        Assert.Contains("assessment and planning checklist", string.Join(" ", result.GapAnalysis!.MissingContentTopics));
-        Assert.Contains("compare its visible page content", result.RecommendedModifications.ActionPlan[1].Action);
-        Assert.Equal(0.35, result.RankPrediction.ConfidenceScore);
-        Assert.Contains("not guaranteed", result.TargetAnalysis.OverallDrawbackSummary);
-        Assert.Contains("Gemini API key is not configured", result.TargetAnalysis.OverallDrawbackSummary);
-    }
-
-    [Fact]
-    public async Task TestRunCompetitiveAnalysisAsync_FallbackIncludesCrawledTargetAndCompetitorEvidence()
+    public async Task TestRunCompetitiveAnalysisAsync_WhenApiKeyMissing_ThrowsInsteadOfReturningFallback()
     {
         var options = new Mock<IOptionsMonitor<GoogleGeminiOptions>>();
         options.SetupGet(item => item.CurrentValue).Returns(new GoogleGeminiOptions());
@@ -152,39 +109,32 @@ public class UnitTest1
             Mock.Of<IHttpClientFactory>(),
             options.Object,
             Mock.Of<ILogger<RagAnalysisService>>());
-        const string targetUrl = "https://sparity.com/blog/migration";
-        const string competitorUrl = "https://competitor.example/tableau-migration";
 
-        var result = await service.RunCompetitiveAnalysisAsync(new RagInputDto
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RunCompetitiveAnalysisAsync(new RagInputDto { Keyword = "tableau migration" }));
+
+        Assert.Contains("Google Gemini API key is not configured", exception.Message);
+    }
+
+    [Fact]
+    public async Task TestRunCompetitiveAnalysisAsync_WhenGeminiReturns503_ThrowsInsteadOfReturningFallback()
+    {
+        const string errorBody = "Gemini service temporarily unavailable";
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
         {
-            Keyword = "tableau to power bi migration",
-            TargetWebsite = "sparity.com",
-            TargetPageUrl = targetUrl,
-            OwnRankPosition = 6,
-            TopCompetitors =
-            [
-                new RagCompetitorItemDto
-                {
-                    Position = 1,
-                    Domain = "competitor.example",
-                    Url = competitorUrl,
-                    Title = "Tableau Migration Guide",
-                    Snippet = "A practical Tableau to Power BI migration guide."
-                },
-                new RagCompetitorItemDto { Position = 6, Domain = "sparity.com", Url = targetUrl, IsTargetSite = true }
-            ],
-            IngestedChunks =
-            [
-                new RagChunkDto { Source = "own", Url = targetUrl, Heading = "Assessment", Text = "Target evidence describes report inventory and migration planning." },
-                new RagChunkDto { Source = "competitor", Url = competitorUrl, Heading = "Validation process", Text = "Competitor evidence describes row-level reconciliation and user acceptance testing." }
-            ]
-        });
+            Content = new StringContent(errorBody, Encoding.UTF8, "application/json")
+        }));
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(item => item.CreateClient("GoogleGeminiClient")).Returns(new HttpClient(handler));
+        var options = new Mock<IOptionsMonitor<GoogleGeminiOptions>>();
+        options.SetupGet(item => item.CurrentValue).Returns(new GoogleGeminiOptions { ApiKey = "test-key" });
+        var service = new RagAnalysisService(factory.Object, options.Object, Mock.Of<ILogger<RagAnalysisService>>());
 
-        var competitor = Assert.Single(result.CompetitorDeepDive);
-        Assert.Contains("Competitor evidence describes row-level reconciliation", competitor.WhyTheyAreAhead);
-        Assert.Contains("Target evidence describes report inventory", competitor.WhyTheyAreAhead);
-        Assert.Contains("Crawled competitor-page evidence", Assert.Single(result.GapAnalysis!.CompetitorAdvantages));
-        Assert.Contains("observed content, not proof", result.GapAnalysis.CompetitorAdvantages[0]);
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            service.RunCompetitiveAnalysisAsync(new RagInputDto { Keyword = "tableau migration" }));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, exception.StatusCode);
+        Assert.Contains(errorBody, exception.Message);
     }
 
     [Fact]
@@ -251,45 +201,6 @@ public class UnitTest1
         Assert.Empty(result.RecommendedModifications.StructuralChanges);
         Assert.All(result.GapAnalysis!.CompetitorAdvantages, item => Assert.Contains("SERP observation only", item));
         Assert.DoesNotContain("authority", string.Join(" ", result.GapAnalysis.CompetitorAdvantages), StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task TestRunCompetitiveAnalysisAsync_WhenApiKeyMissing_ProvidesConservativeFallbackWithoutUnverifiedClaims()
-    {
-        var options = new Mock<Microsoft.Extensions.Options.IOptionsMonitor<GoogleGeminiOptions>>();
-        options.SetupGet(o => o.CurrentValue).Returns(new GoogleGeminiOptions());
-        var service = new RagAnalysisService(
-            Mock.Of<IHttpClientFactory>(),
-            options.Object,
-            Mock.Of<ILogger<RagAnalysisService>>());
-
-        var result = await service.RunCompetitiveAnalysisAsync(new RagInputDto
-        {
-            Keyword = "hrml in hyderabad, india",
-            TargetWebsite = "keka.com",
-            TopCompetitors =
-            [
-                new RagCompetitorItemDto
-                {
-                    Position = 1,
-                    Domain = "w3schools.com",
-                    Url = "https://www.w3schools.com/html/",
-                    Title = "HTML Tutorial",
-                    Snippet = "HTML is the standard markup language for Web pages."
-                }
-            ]
-        });
-
-        Assert.Equal("Unassessed (evidence-only fallback)", result.TargetAnalysis!.CurrentIntentFit);
-        Assert.Contains("do not sufficiently match", result.TargetAnalysis.OverallDrawbackSummary);
-        Assert.Equal("Not estimated: query/SERP mismatch and target-page evidence is unavailable", result.RankPrediction!.ProjectedRange);
-        Assert.Equal("Not estimated until the query/SERP match and target page are verified", result.RankPrediction.TimelineWeeks);
-        Assert.Equal("Pending verified target-page crawl", result.RecommendedModifications!.TitleTag!.Recommended);
-        Assert.Contains("supplied results appear unrelated", result.RecommendedModifications.ActionPlan[0].Action);
-        Assert.Empty(result.CompetitorDeepDive);
-        Assert.Empty(result.GapAnalysis!.CompetitorAdvantages);
-        Assert.DoesNotContain(result.RecommendedModifications.ActionPlan, action => action.Action.Contains("HTML", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains("Gemini API key is not configured", result.TargetAnalysis.OverallDrawbackSummary);
     }
 
     [Fact]
