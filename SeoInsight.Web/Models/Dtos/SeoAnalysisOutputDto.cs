@@ -21,6 +21,7 @@ public sealed class TargetAnalysisDto
     public string CurrentPosition { get; set; } = "50+";
     public string CurrentIntentFit { get; set; } = "Moderate"; // Poor | Moderate | High
     public string OverallDrawbackSummary { get; set; } = string.Empty;
+    public List<string> InsufficientEvidence { get; set; } = [];
 }
 
 public sealed class CompetitorDeepDiveDto
