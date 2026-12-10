@@ -319,19 +319,46 @@ public class DashboardController : Controller
         bool skipApprovalTrigger,
         CancellationToken ct)
     {
-        // Resolve single target keyword and location from request
-        string kw = !string.IsNullOrWhiteSpace(request.Keyword) 
-            ? request.Keyword.Trim() 
-            : (request.Keywords.FirstOrDefault() ?? "").Trim();
+        Guid? initialTaskId = Guid.TryParse(request?.TaskId, out var initTid) && initTid != Guid.Empty ? initTid : null;
+        string? correlationId = HttpContext?.Response.Headers["X-Correlation-ID"].FirstOrDefault()
+            ?? HttpContext?.Request.Headers["X-Correlation-ID"].FirstOrDefault()
+            ?? HttpContext?.TraceIdentifier;
 
-        string loc = !string.IsNullOrWhiteSpace(request.Location) 
+        var trace = _methodAudit.StartTrace(
+            nameof(DashboardController),
+            nameof(RunSerpAnalysisAsync),
+            correlationId,
+            initialTaskId,
+            runId: null);
+
+        // Resolve single target keyword and location from request
+        string kw = !string.IsNullOrWhiteSpace(request?.Keyword) 
+            ? request.Keyword.Trim() 
+            : (request?.Keywords?.FirstOrDefault() ?? "").Trim();
+
+        string loc = !string.IsNullOrWhiteSpace(request?.Location) 
             ? request.Location.Trim() 
-            : (request.Locations.FirstOrDefault() ?? "").Trim();
+            : (request?.Locations?.FirstOrDefault() ?? "").Trim();
 
         if (string.IsNullOrWhiteSpace(kw) || string.IsNullOrWhiteSpace(loc))
         {
+            await _methodAudit.LogStepAsync(
+                trace,
+                "ValidatePayload",
+                "Failed",
+                "RunSerpAnalysisAsync rejected request: keyword and location are required.",
+                new { website = request?.Website, keyword = kw, location = loc },
+                ct: ct);
             return BadRequest(new { message = "Keyword and location are required." });
         }
+
+        await _methodAudit.LogStepAsync(
+            trace,
+            "ValidatePayload",
+            "Success",
+            "Validated RunSerpAnalysisAsync input payload.",
+            new { website = request!.Website, keyword = kw, location = loc, skipApprovalTrigger },
+            ct: ct);
 
         _logger.LogInformation("Executing live SERP fetch for website: {Website}, keyword: '{Keyword}', location: '{Location}'", 
             request.Website, kw, loc);
@@ -427,6 +454,18 @@ public class DashboardController : Controller
 
         var allRagInputs = new List<RagInputDto>();
         var competitorsToSave = new List<SerpCompetitorEntity>();
+
+        trace.TaskId = taskId;
+        trace.RunId = runId;
+        await _methodAudit.LogStepAsync(
+            trace,
+            "ResolveTaskAndRunIds",
+            "Success",
+            $"Resolved TaskId ({taskId}) and RunId ({runId}).",
+            new { taskId, runId, website = request.Website, keyword = kw, location = loc },
+            ct: ct);
+
+        var serpSw = Stopwatch.StartNew();
 
         // 1. Fetch live SERP with pagination loop up to 5 pages for single (keyword, location)
         string normalizedTarget = request.Website.Trim().ToLowerInvariant()
@@ -541,7 +580,17 @@ public class DashboardController : Controller
         serp.PeopleAlsoAsk = allPaa;
 
         // 2. Identify target rank (based on previous page organic count + matching index on current page)
+        serpSw.Stop();
         int? rank = cumulativeOwnRank ?? ownItem?.Position;
+
+        await _methodAudit.LogStepAsync(
+            trace,
+            "FetchSerpPages",
+            "Success",
+            $"Fetched live SERP results ({allOrganicResults.Count} organic, {allPaa.Count} PAA). Target rank: {(rank.HasValue ? rank.Value.ToString() : "50+")}.",
+            new { taskId, runId, totalOrganicResults = allOrganicResults.Count, paaCount = allPaa.Count, ownRank = rank, foundTarget = ownItem != null },
+            durationMs: serpSw.ElapsedMilliseconds,
+            ct: ct);
 
         var kwResult = new KeywordRunResult
         {
@@ -588,7 +637,16 @@ public class DashboardController : Controller
             });
         }
 
+        await _methodAudit.LogStepAsync(
+            trace,
+            "SelectAndPrepareCompetitors",
+            "Success",
+            $"Prepared {competitorsToSave.Count} SERP competitors for persistence.",
+            new { taskId, runId, selectedCount = competitorsToSave.Count, ownIncluded = competitorsToSave.Any(c => c.IsTargetSite) },
+            ct: ct);
+
         // 4. Scrape competitor content and chunk into Vector Store
+        var scrapeSw = Stopwatch.StartNew();
         var ingestedChunks = new List<RagChunkDto>();
         foreach (var competitor in serp.OrganicResults.OrderBy(c => c.Position).Take(3)) // Top 3 competitors
         {
@@ -613,6 +671,16 @@ public class DashboardController : Controller
                 RelevanceScore = 0.85
             }));
         }
+
+        scrapeSw.Stop();
+        await _methodAudit.LogStepAsync(
+            trace,
+            "ScrapeAndChunkCompetitors",
+            "Success",
+            $"Scraped top competitors and stored {ingestedChunks.Count} summary chunks.",
+            new { taskId, runId, ingestedChunksCount = ingestedChunks.Count },
+            durationMs: scrapeSw.ElapsedMilliseconds,
+            ct: ct);
 
         // 5. Create RAG Input DTO (with run_id and task_id)
         var topCompetitorDtos = serp.OrganicResults.OrderBy(c => c.Position).Take(10).Select(c => new RagCompetitorItemDto
@@ -664,6 +732,14 @@ public class DashboardController : Controller
             CreatedAt = DateTime.UtcNow
         }, ct);
 
+        await _methodAudit.LogStepAsync(
+            trace,
+            "PersistRagPayload",
+            "Success",
+            "Saved RAG input payload snapshot to PostgreSQL.",
+            new { taskId, runId, topCompetitorsCount = ragInput.TopCompetitors.Count, paaCount = ragInput.PeopleAlsoAsk.Count },
+            ct: ct);
+
         // Generate baseline visibility score
         int totalPairs = report.KeywordResults.Count;
         int inTop10 = report.KeywordResults.Count(r => r.Rank.HasValue && r.Rank.Value <= 10);
@@ -702,8 +778,17 @@ public class DashboardController : Controller
         // Save SERP Competitors linked to run_id
         await _auditRepository.SaveCompetitorsAsync(runId, taskId, competitorsToSave, ct);
 
+        await _methodAudit.LogStepAsync(
+            trace,
+            "PersistTaskRunAndCompetitors",
+            "Success",
+            $"Saved TaskRun (#{nextRunNumber}) and {competitorsToSave.Count} competitors to PostgreSQL.",
+            new { taskId, runId, runNumber = nextRunNumber, visibility, avgRank, competitorsSaved = competitorsToSave.Count },
+            ct: ct);
+
         if (!skipApprovalTrigger)
         {
+            var hookSw = Stopwatch.StartNew();
             var taskInfo = await ResolveTaskInfoAsync(taskId.ToString(), report.TaskName, request.Email ?? string.Empty, ct);
             await _webhook.SendAsync(new SerpCompletedWebhookPayload
             {
@@ -717,7 +802,36 @@ public class DashboardController : Controller
                 CurrentPosition = rank,
                 RagInputs = allRagInputs
             }, ct);
+            hookSw.Stop();
+
+            await _methodAudit.LogStepAsync(
+                trace,
+                "SendSerpWebhook",
+                "Success",
+                "Dispatched SerpCompleted webhook notification.",
+                new { taskId, runId, taskName = taskInfo.Name, hasUserEmail = !string.IsNullOrWhiteSpace(taskInfo.Email) },
+                durationMs: hookSw.ElapsedMilliseconds,
+                ct: ct);
         }
+        else
+        {
+            await _methodAudit.LogStepAsync(
+                trace,
+                "SendSerpWebhook",
+                "Skipped",
+                "Skipped SerpCompleted webhook because skipApprovalTrigger=true.",
+                new { taskId, runId, skipApprovalTrigger = true },
+                ct: ct);
+        }
+
+        await _methodAudit.LogStepAsync(
+            trace,
+            "CompleteRunSerpAnalysis",
+            "Success",
+            "RunSerpAnalysisAsync workflow finished successfully.",
+            new { taskId, runId, rank, visibility, totalElapsedMs = trace.TotalElapsedMs },
+            durationMs: trace.TotalElapsedMs,
+            ct: ct);
 
         return Ok(new RunSerpAnalysisResponse
         {
