@@ -664,49 +664,6 @@ public class DashboardController : Controller
         string targetHost = targetUri == null ? string.Empty : NormalizeHost(targetUri.Host);
         string crawledTargetPageUrl = targetPageUrl;
 
-        async Task AddPageChunksAsync(string url, string source, int position)
-        {
-            var page = await _scraperService.ScrapeAsync(url, ct);
-            if (!page.IsSuccess)
-            {
-                _logger.LogWarning("Skipping unavailable page extraction for {Url} in run {RunId}: {Reason}", url, runId, page.ErrorMessage);
-                if (source == "own")
-                {
-                    ingestedChunks.Add(new RagChunkDto
-                    {
-                        Source = "crawl-error",
-                        Domain = request.Website,
-                        Url = url,
-                        Heading = "Target page crawl status",
-                        Text = page.ErrorMessage ?? "The target page returned no extractable content."
-                    });
-                }
-                return;
-            }
-
-            if (source == "own")
-            {
-                crawledTargetPageUrl = page.Url;
-            }
-
-            var chunks = _chunkingService.ChunkPage(page, kw, source, position);
-            foreach (var chunk in chunks)
-            {
-                chunk.Id = $"{runId:N}|{taskId:N}";
-            }
-
-            await _vectorStore.UpsertChunksAsync(chunks, ct);
-            ingestedChunks.AddRange(chunks.Take(source == "own" ? 4 : 3).Select(chunk => new RagChunkDto
-            {
-                Source = chunk.Source,
-                Domain = chunk.Domain,
-                Url = chunk.Url,
-                Heading = chunk.SectionHeading,
-                Text = chunk.Content.Length > 1000 ? chunk.Content[..1000] + "..." : chunk.Content,
-                RelevanceScore = 0.85
-            }));
-        }
-
         // 5. Create RAG Input DTO (with run_id and task_id)
         var topCompetitorDtos = serp.OrganicResults.OrderBy(c => c.Position).Take(10).Select(c => new RagCompetitorItemDto
         {
