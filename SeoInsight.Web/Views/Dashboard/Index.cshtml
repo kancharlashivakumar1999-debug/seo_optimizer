@@ -560,7 +560,7 @@ async function startAnalyzingRag(reportId) {
 
     if (!targetPayload) throw new Error("No RAG input payload found for this run.");
 
-    const response = await fetch("/Dashboard/StartAnalyzing", {
+    const response = await fetch("/Dashboard/StartAnalyzing?forceRefresh=true", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(targetPayload)
@@ -579,7 +579,9 @@ async function startAnalyzingRag(reportId) {
 
     currentAnalyses[reportId] = data;
     renderAnalysisOutput(data);
-    toast("SEO Gap Analysis Completed & Saved in PostgreSQL!");
+    toast(result.alreadyAnalyzed
+      ? "Showing the saved analysis for this run. Start a new SERP run to refresh the evidence."
+      : "SEO Gap Analysis Completed & Saved in PostgreSQL!");
   } catch (err) {
     toast("Error during analysis: " + err.message, true);
   } finally {
@@ -614,7 +616,9 @@ function renderAnalysisOutput(data) {
   const rankPred = prop(data, "rankPrediction") || {};
   const gap = prop(data, "gapAnalysis") || {};
   const compDeep = prop(data, "competitorDeepDive") || [];
+  const missingTopics = prop(gap, "missingContentTopics") || [];
   const mods = prop(data, "recommendedModifications") || {};
+  const structuralChanges = prop(mods, "structuralChanges") || [];
   const titleTag = prop(mods, "titleTag") || {};
   const metaDesc = prop(mods, "metaDescription") || {};
   const actionPlan = prop(mods, "actionPlan") || [];
@@ -628,7 +632,7 @@ function renderAnalysisOutput(data) {
   const projRange = prop(rankPred, "projectedRange");
   const projPosDisplay = projRange
     ? projRange
-    : (projPos !== "–" && !String(projPos).startsWith("#") ? `#${projPos}` : projPos);
+    : (projPos !== "–" ? (String(projPos).startsWith("#") ? projPos : `#${projPos}`) : "–");
   const intentFit = prop(target, "currentIntentFit") || "Moderate";
   const conf = prop(rankPred, "confidenceScore");
   const confText = typeof conf === 'number' ? (conf * 100).toFixed(0) + "%" : "–";
@@ -677,6 +681,39 @@ function renderAnalysisOutput(data) {
           </ul>
         </div>
       </div>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px;">
+      <h4 style="margin:0 0 8px;font-size:13px;display:flex;align-items:center;gap:6px;">
+        <i class="ti ti-analyze"></i> Competitor-by-competitor evidence
+      </h4>
+      ${compDeep.length
+        ? `<div style="display:flex;flex-direction:column;gap:10px;">
+            ${compDeep.map(comp=>{
+              const compUrl = String(prop(comp, "url") || "");
+              const compLink = /^https?:\/\//i.test(compUrl)
+                ? `<a href="${esc(compUrl)}" target="_blank" rel="noopener noreferrer">${esc(compUrl)}</a>`
+                : esc(compUrl || "URL unavailable");
+              return `<article style="background:var(--surface-2);padding:10px;border-radius:8px;">
+                <strong>Rank #${esc(prop(comp, "position") ?? "–")} · ${esc(prop(comp, "competitorName") || "Competitor")}</strong>
+                <div style="font-size:11px;margin:3px 0 7px;">${compLink}</div>
+                <p style="font-size:12px;margin:4px 0;"><strong>Observed comparison:</strong> ${esc(prop(comp, "whyTheyAreAhead") || "No comparison details were supplied.")}</p>
+                <p style="font-size:12px;margin:4px 0;"><strong>Content observed:</strong> ${esc(prop(comp, "contentAngle") || "Not available")}</p>
+                <p style="font-size:12px;margin:4px 0 0;"><strong>Query/topic evidence:</strong> ${esc(prop(comp, "keywordUsageAndIntent") || "Not available")}</p>
+              </article>`;
+            }).join("")}
+          </div>`
+        : `<p style="font-size:12px;color:var(--c-muted);margin:0;">No competitor-level comparison was generated from the available evidence.</p>`}
+      ${missingTopics.length
+        ? `<div style="margin-top:10px;"><strong style="font-size:12px;">Content opportunities to verify:</strong>
+            <ul style="font-size:12px;margin:4px 0 0 16px;padding:0;line-height:1.5;">${missingTopics.map(topic=>`<li>${esc(topic)}</li>`).join("")}</ul>
+          </div>`
+        : ""}
+      ${structuralChanges.length
+        ? `<div style="margin-top:10px;"><strong style="font-size:12px;">Suggested structural changes:</strong>
+            <ul style="font-size:12px;margin:4px 0 0 16px;padding:0;line-height:1.5;">${structuralChanges.map(change=>`<li><strong>${esc(prop(change, "section") || "Section")}:</strong> ${esc(prop(change, "purpose") || "")}${(prop(change, "keyElements") || []).length ? ` — ${esc((prop(change, "keyElements") || []).join("; "))}` : ""}</li>`).join("")}</ul>
+          </div>`
+        : ""}
     </div>
 
     <!-- Recommended Modifications -->
@@ -1432,7 +1469,7 @@ async function renderReport(runId){
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
         <button class="btn primary" id="btnStartAnalyzing" data-runid="${runId}">
-          <i class="ti ti-sparkles"></i> Start Analyzing
+          <i class="ti ti-sparkles"></i> ${existingAnalysis ? "Re-run Analysis" : "Start Analyzing"}
         </button>
       </div>
     </div>
