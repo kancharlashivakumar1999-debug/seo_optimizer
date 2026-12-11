@@ -58,6 +58,10 @@ public static class ServiceCollectionExtensions
             .Or<Polly.Timeout.TimeoutRejectedException>()
             .OrResult(msg => msg.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
             .WaitAndRetryAsync(3, retryAttempt => TimeSpan.FromSeconds(Math.Pow(2, retryAttempt)));
+        var geminiRetryPolicy = HttpPolicyExtensions
+            .HandleTransientHttpError()
+            .Or<Polly.Timeout.TimeoutRejectedException>()
+            .WaitAndRetryAsync(3, retryAttempt => TimeSpan.FromSeconds(Math.Pow(2, retryAttempt)));
 
         // Default outer timeout policy for general HTTP clients (180s)
         var defaultTimeoutPolicy = Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(180));
@@ -101,7 +105,7 @@ public static class ServiceCollectionExtensions
         {
             client.Timeout = Timeout.InfiniteTimeSpan;
         })
-        .AddPolicyHandler(retryPolicy)
+        .AddPolicyHandler(geminiRetryPolicy)
         .AddPolicyHandler(Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(180)));
 
         // Power Automate webhook: single attempt (no retry) so a task is never POSTed twice.

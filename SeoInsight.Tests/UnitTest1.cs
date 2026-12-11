@@ -8,6 +8,7 @@ using SeoInsight.Web.Infrastructure.Data;
 using SeoInsight.Web.Models.Database;
 using SeoInsight.Web.Models.Dtos;
 using SeoInsight.Web.Models.Options;
+using SeoInsight.Web.Middleware;
 using SeoInsight.Web.Repositories.Interfaces;
 using SeoInsight.Web.Services.Implementations;
 using Xunit;
@@ -92,7 +93,8 @@ public class UnitTest1
         });
 
         Assert.Contains("Do not silently correct or rewrite the query", prompt);
-        Assert.Contains("Report objective: Analyze whether the target URL is ranking for the submitted keyword and location", prompt);
+        Assert.Contains("Use Gemini URL Context to retrieve the supplied target and relevant competitor pages", prompt);
+        Assert.Contains("Retrieve the target URL and up to three supplied competitor URLs listed below with Gemini URL Context", prompt);
         Assert.Contains("the exact recommended change to the target", prompt);
         Assert.Contains("Compare this target only with supplied competitors whose listings are relevant to the exact query", prompt);
         Assert.Contains("currentIntentFit\": \"Poor | Moderate | High", prompt);
@@ -138,7 +140,7 @@ public class UnitTest1
     }
 
     [Fact]
-    public async Task TestRunCompetitiveAnalysisAsync_WhenTargetPageChunksAreMissing_PreservesGeminiResultAndRecordsEvidenceGap()
+    public async Task TestRunCompetitiveAnalysisAsync_WhenTargetPageChunksAreMissing_UsesGeminiUrlContextWithoutInventingCrawlGap()
     {
         var generatedResult = new SeoAnalysisOutputDto
         {
@@ -164,12 +166,26 @@ public class UnitTest1
         string generatedJson = JsonSerializer.Serialize(generatedResult);
         string apiResponse = JsonSerializer.Serialize(new
         {
-            candidates = new[] { new { content = new { parts = new[] { new { text = generatedJson } } } } }
+            steps = new[]
+            {
+                new
+                {
+                    type = "model_output",
+                    content = new[] { new { type = "text", text = generatedJson } }
+                }
+            }
         });
-        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        HttpRequestMessage? capturedRequest = null;
+        string? capturedPayload = null;
+        var handler = new StubHttpMessageHandler(async (request, cancellationToken) =>
         {
-            Content = new StringContent(apiResponse, Encoding.UTF8, "application/json")
-        }));
+            capturedRequest = request;
+            capturedPayload = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(apiResponse, Encoding.UTF8, "application/json")
+            };
+        });
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(item => item.CreateClient("GoogleGeminiClient")).Returns(new HttpClient(handler));
         var options = new Mock<IOptionsMonitor<GoogleGeminiOptions>>();
@@ -187,6 +203,9 @@ public class UnitTest1
             TopCompetitors =
             [
                 new RagCompetitorItemDto { Position = 1, Domain = "guide.example", Url = "https://guide.example/tableau", Title = "Tableau Migration Guide", Snippet = "Migration guide." },
+                new RagCompetitorItemDto { Position = 2, Domain = "guide2.example", Url = "https://guide2.example/tableau", Title = "Migration Overview", Snippet = "Migration overview." },
+                new RagCompetitorItemDto { Position = 3, Domain = "guide3.example", Url = "https://guide3.example/tableau", Title = "Migration Steps", Snippet = "Migration steps." },
+                new RagCompetitorItemDto { Position = 4, Domain = "guide4.example", Url = "https://guide4.example/tableau", Title = "Migration Tools", Snippet = "Migration tools." },
                 new RagCompetitorItemDto { Position = 6, Domain = "www.sparity.com", Url = targetArticleUrl, Title = "Tableau Migration", IsTargetSite = true }
             ]
         });
@@ -195,10 +214,22 @@ public class UnitTest1
         Assert.Equal("tableau migration", result.TargetAnalysis.TargetKeyword);
         Assert.Equal("Moderate", result.TargetAnalysis.CurrentIntentFit);
         Assert.Equal("Gemini analysis based on supplied SERP evidence.", result.TargetAnalysis.OverallDrawbackSummary);
-        Assert.Contains(result.TargetAnalysis.InsufficientEvidence, item => item.Contains("Target-page excerpts were not available", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.TargetAnalysis.InsufficientEvidence, item => item.Contains("Target-page excerpts were not available", StringComparison.Ordinal));
         Assert.Equal("SERP observation from the generated analysis.", Assert.Single(result.GapAnalysis!.CompetitorAdvantages));
         Assert.Equal("Tableau Migration | Sparity", result.RecommendedModifications!.TitleTag!.Recommended);
         Assert.Equal("6", result.RankPrediction!.BaselinePosition);
+        Assert.NotNull(capturedRequest);
+        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/interactions", capturedRequest.RequestUri!.ToString());
+        Assert.Equal("test-key", capturedRequest.Headers.GetValues("x-goog-api-key").Single());
+        using var requestJson = JsonDocument.Parse(capturedPayload!);
+        Assert.Equal(1, requestJson.RootElement.GetProperty("tools").GetArrayLength());
+        Assert.Equal("url_context", requestJson.RootElement.GetProperty("tools")[0].GetProperty("type").GetString());
+        string inputPrompt = requestJson.RootElement.GetProperty("input").GetString()!;
+        Assert.Contains(targetArticleUrl, inputPrompt);
+        Assert.Contains("retrieve with Gemini URL Context", inputPrompt);
+        Assert.Contains("https://guide.example/tableau", inputPrompt);
+        Assert.Contains("https://guide3.example/tableau", inputPrompt);
+        Assert.DoesNotContain("https://guide4.example/tableau", inputPrompt);
     }
 
     [Fact]
@@ -211,7 +242,7 @@ public class UnitTest1
             TargetPageUrl = "https://www.sparity.com/blogs/tableau-to-power-bi-migration-guide/",
             TopCompetitors =
             [
-                new RagCompetitorItemDto { Position = 1, Domain = "example.com", Title = "Tableau to Power BI Migration", Snippet = "Migration guide." },
+                new RagCompetitorItemDto { Position = 1, Domain = "example.com", Url = "https://example.com/tableau-guide", Title = "Tableau to Power BI Migration", Snippet = "Migration guide." },
                 new RagCompetitorItemDto { Position = 7, Domain = "sparity.com", Url = "https://www.sparity.com/blogs/tableau-to-power-bi-migration-guide/", Title = "Tableau Migration", IsTargetSite = true }
             ],
             IngestedChunks =
@@ -220,7 +251,8 @@ public class UnitTest1
             ]
         });
 
-        Assert.Contains("No ingested target page content chunks provided", prompt);
+        Assert.Contains("No application-scraped competitor excerpts are supplied; retrieve the competitor URLs below with Gemini URL Context", prompt);
+        Assert.Contains("https://example.com", prompt);
         Assert.DoesNotContain("Homepage content that is not from the target article", prompt);
     }
 
@@ -294,6 +326,27 @@ public class UnitTest1
         Assert.False(page.IsSuccess);
         Assert.Contains("non-public network address", page.ErrorMessage);
         Assert.Equal(0, requestCount);
+    }
+
+    [Fact]
+    public async Task GlobalExceptionMiddleware_WhenUpstreamReturns429_RespondsWithRateLimitError()
+    {
+        var middleware = new GlobalExceptionMiddleware(
+            _ => throw new HttpRequestException("Gemini quota exceeded", null, HttpStatusCode.TooManyRequests),
+            Mock.Of<ILogger<GlobalExceptionMiddleware>>());
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Request.Path = "/Dashboard/StartAnalyzing";
+        context.Response.Body = new MemoryStream();
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal((int)HttpStatusCode.TooManyRequests, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        using var responseJson = await JsonDocument.ParseAsync(context.Response.Body);
+        Assert.Equal("External Service Rate Limit Exceeded", responseJson.RootElement.GetProperty("title").GetString());
+        Assert.Equal((int)HttpStatusCode.TooManyRequests, responseJson.RootElement.GetProperty("status").GetInt32());
+        Assert.Contains("quota or rate limit", responseJson.RootElement.GetProperty("message").GetString());
+        Assert.DoesNotContain(" at ", responseJson.RootElement.GetProperty("detail").GetString());
     }
 
     private sealed class StubHttpMessageHandler(
