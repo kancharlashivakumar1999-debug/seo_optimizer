@@ -47,11 +47,13 @@ public sealed class GlobalExceptionMiddleware
             return;
         }
 
-        context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
+        bool isRateLimited = exception is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests };
+        context.Response.StatusCode = isRateLimited
+            ? (int)HttpStatusCode.TooManyRequests
+            : (int)HttpStatusCode.InternalServerError;
 
-        // Extract most descriptive error message from exception hierarchy
-        var exactMessage = exception.InnerException != null 
-            ? $"{exception.Message} -> {exception.InnerException.Message}" 
+        var exactMessage = exception.InnerException != null
+            ? $"{exception.Message} -> {exception.InnerException.Message}"
             : exception.Message;
 
         bool isAjax = context.Request.Headers["X-Requested-With"] == "XMLHttpRequest"
@@ -66,9 +68,12 @@ public sealed class GlobalExceptionMiddleware
             var errorResponse = new
             {
                 success = false,
-                title = "Database / Server Error",
-                message = exactMessage,
-                detail = exception.ToString(),
+                title = isRateLimited ? "External Service Rate Limit Exceeded" : "Database / Server Error",
+                message = isRateLimited
+                    ? "The analysis provider rejected this request because its quota or rate limit was exceeded. Check the provider quota and billing settings before retrying."
+                    : exactMessage,
+                detail = isRateLimited ? exactMessage : exception.ToString(),
+                status = context.Response.StatusCode,
                 path = context.Request.Path.Value,
                 correlationId
             };

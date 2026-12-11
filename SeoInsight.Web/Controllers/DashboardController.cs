@@ -16,8 +16,6 @@ namespace SeoInsight.Web.Controllers;
 public class DashboardController : Controller
 {
     private readonly ISerpService _serpService;
-    private readonly ICompetitorScraperService _scraperService;
-    private readonly IChunkingService _chunkingService;
     private readonly IVectorStore _vectorStore;
     private readonly ISeoAuditRepository _auditRepository;
     private readonly IRagAnalysisService _ragAnalysisService;
@@ -30,8 +28,6 @@ public class DashboardController : Controller
 
     public DashboardController(
         ISerpService serpService,
-        ICompetitorScraperService scraperService,
-        IChunkingService chunkingService,
         IVectorStore vectorStore,
         ISeoAuditRepository auditRepository,
         IRagAnalysisService ragAnalysisService,
@@ -42,8 +38,6 @@ public class DashboardController : Controller
         _webhook = webhook;
         _methodAudit = methodAudit;
         _serpService = serpService;
-        _scraperService = scraperService;
-        _chunkingService = chunkingService;
         _vectorStore = vectorStore;
         _auditRepository = auditRepository;
         _ragAnalysisService = ragAnalysisService;
@@ -949,116 +943,6 @@ public class DashboardController : Controller
         }
     }
 
-    private async Task EnsureTargetPageEvidenceAsync(RagInputDto ragInput, MethodAuditTrace trace, CancellationToken ct)
-    {
-        ragInput.IngestedChunks ??= [];
-        string targetPageUrl = ResolveTargetPageUrlForAnalysis(ragInput);
-        if (string.IsNullOrWhiteSpace(targetPageUrl))
-        {
-            return;
-        }
-
-        if (!HasTargetPageEvidence(ragInput, targetPageUrl))
-        {
-            ragInput.TargetPageUrl = targetPageUrl;
-            var page = await _scraperService.ScrapeAsync(targetPageUrl, ct);
-            ragInput.IngestedChunks.RemoveAll(chunk =>
-                string.Equals(chunk.Source, "crawl-error", StringComparison.OrdinalIgnoreCase) &&
-                IsSameAnalysisPage(chunk.Url, targetPageUrl));
-            if (!page.IsSuccess)
-            {
-                ragInput.IngestedChunks.Add(new RagChunkDto
-                {
-                    Source = "crawl-error",
-                    Domain = page.Domain,
-                    Url = targetPageUrl,
-                    Heading = "Target page crawl status",
-                    Text = page.ErrorMessage ?? "The target page returned no extractable content."
-                });
-                _logger.LogWarning("Target-page crawl failed for {Url} in run {RunId}: {Reason}", targetPageUrl, ragInput.RunId, page.ErrorMessage);
-                await _methodAudit.LogStepAsync(
-                    trace,
-                    "TargetPageCrawl",
-                    "Warning",
-                    "The exact target SERP URL could not be extracted; page-level recommendations will be withheld.",
-                    new { url = targetPageUrl, reason = page.ErrorMessage },
-                    ct: ct);
-            }
-            else
-            {
-                ragInput.IngestedChunks.RemoveAll(chunk =>
-                    string.Equals(chunk.Source, "own", StringComparison.OrdinalIgnoreCase) &&
-                    IsSameAnalysisPage(chunk.Url, targetPageUrl));
-                ragInput.TargetPageUrl = page.Url;
-                var chunks = _chunkingService.ChunkPage(page, ragInput.Keyword, "own", ragInput.OwnRankPosition ?? 0);
-                ragInput.IngestedChunks.AddRange(chunks.Take(4).Select(chunk => new RagChunkDto
-                {
-                    Source = "own",
-                    Domain = chunk.Domain,
-                    Url = chunk.Url,
-                    Heading = chunk.SectionHeading,
-                    Text = chunk.Content.Length > 1200 ? chunk.Content[..1200] + "..." : chunk.Content,
-                    RelevanceScore = 1
-                }));
-                await _methodAudit.LogStepAsync(
-                    trace,
-                    "TargetPageCrawl",
-                    "Success",
-                    "Crawled the exact target SERP URL and refreshed its page excerpts for analysis.",
-                    new { url = page.Url, chunksAdded = Math.Min(chunks.Count, 4), page.WordCount },
-                    ct: ct);
-            }
-        }
-
-        await EnsureCompetitorPageEvidenceAsync(ragInput, trace, ct);
-    }
-
-    private async Task EnsureCompetitorPageEvidenceAsync(RagInputDto ragInput, MethodAuditTrace trace, CancellationToken ct)
-    {
-        foreach (var competitor in ragInput.TopCompetitors
-                     .Where(item => !item.IsTargetSite && Uri.TryCreate(item.Url, UriKind.Absolute, out _))
-                     .OrderBy(item => item.Position)
-                     .Take(3))
-        {
-            var existingChunks = ragInput.IngestedChunks
-                .Where(chunk => string.Equals(chunk.Source, "competitor", StringComparison.OrdinalIgnoreCase) &&
-                                IsSameAnalysisPage(chunk.Url, competitor.Url))
-                .ToList();
-            if (existingChunks.Count >= 2 && existingChunks.Sum(chunk => chunk.Text.Length) >= 700)
-            {
-                continue;
-            }
-
-            var page = await _scraperService.ScrapeAsync(competitor.Url, ct);
-            if (!page.IsSuccess)
-            {
-                _logger.LogInformation("Competitor page extraction was unavailable for {Url} in run {RunId}: {Reason}", competitor.Url, ragInput.RunId, page.ErrorMessage);
-                continue;
-            }
-
-            ragInput.IngestedChunks.RemoveAll(chunk =>
-                string.Equals(chunk.Source, "competitor", StringComparison.OrdinalIgnoreCase) &&
-                IsSameAnalysisPage(chunk.Url, competitor.Url));
-            var chunks = _chunkingService.ChunkPage(page, ragInput.Keyword, "competitor", competitor.Position);
-            ragInput.IngestedChunks.AddRange(chunks.Take(2).Select(chunk => new RagChunkDto
-            {
-                Source = "competitor",
-                Domain = chunk.Domain,
-                Url = chunk.Url,
-                Heading = chunk.SectionHeading,
-                Text = chunk.Content.Length > 1000 ? chunk.Content[..1000] + "..." : chunk.Content,
-                RelevanceScore = 0.85
-            }));
-            await _methodAudit.LogStepAsync(
-                trace,
-                "CompetitorPageCrawl",
-                "Success",
-                "Refreshed page excerpts for a leading supplied SERP competitor.",
-                new { position = competitor.Position, url = page.Url, chunksAdded = Math.Min(chunks.Count, 2) },
-                ct: ct);
-        }
-    }
-
     private static string ResolveTargetPageUrlForAnalysis(RagInputDto ragInput)
     {
         if (Uri.TryCreate(ragInput.TargetPageUrl, UriKind.Absolute, out _))
@@ -1078,28 +962,6 @@ public class DashboardController : Controller
                 : $"https://{ragInput.TargetWebsite}");
     }
 
-    private static bool HasTargetPageEvidence(RagInputDto ragInput, string targetPageUrl)
-    {
-        var matchingChunks = ragInput.IngestedChunks
-            .Where(chunk => string.Equals(chunk.Source, "own", StringComparison.OrdinalIgnoreCase) &&
-                            !string.IsNullOrWhiteSpace(chunk.Text) &&
-                            IsSameAnalysisPage(chunk.Url, targetPageUrl))
-            .ToList();
-        return matchingChunks.Count >= 2 && matchingChunks.Sum(chunk => chunk.Text.Length) >= 700;
-    }
-
-    private static bool IsSameAnalysisPage(string firstUrl, string secondUrl)
-    {
-        if (!Uri.TryCreate(firstUrl, UriKind.Absolute, out var firstUri) ||
-            !Uri.TryCreate(secondUrl, UriKind.Absolute, out var secondUri))
-        {
-            return false;
-        }
-
-        return string.Equals(NormalizeAnalysisHost(firstUri.Host), NormalizeAnalysisHost(secondUri.Host), StringComparison.OrdinalIgnoreCase) &&
-               string.Equals(firstUri.AbsolutePath.TrimEnd('/'), secondUri.AbsolutePath.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
-    }
-
     private static string NormalizeAnalysisHost(string value)
     {
         string candidate = value.Contains("://", StringComparison.Ordinal) ? value : $"https://{value}";
@@ -1113,7 +975,24 @@ public class DashboardController : Controller
         var ragSw = Stopwatch.StartNew();
         try
         {
-            await EnsureTargetPageEvidenceAsync(ragInput, trace, ct);
+            ragInput.TargetPageUrl = ResolveTargetPageUrlForAnalysis(ragInput);
+            ragInput.IngestedChunks = [];
+            await _methodAudit.LogStepAsync(
+                trace,
+                "PrepareGeminiUrlContext",
+                "Success",
+                "Passed the target and leading competitor URLs to Gemini URL Context; no application scraper or page chunker was used.",
+                new
+                {
+                    targetPageUrl = ragInput.TargetPageUrl,
+                    competitorUrls = ragInput.TopCompetitors
+                        .Where(competitor => !competitor.IsTargetSite && Uri.TryCreate(competitor.Url, UriKind.Absolute, out _))
+                        .OrderBy(competitor => competitor.Position)
+                        .Take(3)
+                        .Select(competitor => competitor.Url)
+                        .ToList()
+                },
+                ct: ct);
             analysisResult = await _ragAnalysisService.RunCompetitiveAnalysisAsync(ragInput, ct);
             ragSw.Stop();
 
