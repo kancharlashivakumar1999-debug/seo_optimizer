@@ -410,6 +410,12 @@ async function saveTask(t){
       await syncFromDb();
       return true;
     }
+    let errMsg = "Failed to save task";
+    try {
+      const errData = await res.json();
+      if (errData && errData.message) errMsg = errData.message;
+    } catch (_) {}
+    toast(errMsg, true);
     return false;
   } catch(e){
     toast("Failed to save task: " + e.message, true);

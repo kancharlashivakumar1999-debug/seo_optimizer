@@ -263,6 +263,15 @@ ORDER BY (
         WHERE t.task_id = @TaskId AND t.is_active = TRUE
         GROUP BY t.task_id, t.task_name, t.target_website, t.target_email, t.target_keyword, t.target_location, t.target_keywords, t.target_locations, t.prompt_template, t.check_engine, t.repeats_per_run, t.is_scheduled, t.status, t.created_at, t.updated_at, t.created_by, t.updated_by;";
 
+    public const string IsTaskNameExists = @"
+        SELECT EXISTS (
+            SELECT 1
+            FROM audit_tasks
+            WHERE is_active = TRUE
+              AND LOWER(TRIM(task_name)) = LOWER(TRIM(@TaskName))
+              AND (@ExcludeTaskId IS NULL OR task_id <> @ExcludeTaskId)
+        );";
+
     public const string UpsertTask = @"
         INSERT INTO audit_tasks (
             task_id, task_name, target_website, target_email, target_keyword, target_location, target_keywords, target_locations,

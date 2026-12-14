@@ -1231,8 +1231,19 @@ public class DashboardController : Controller
         try
         {
             string idStr = task.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? "" : "";
-            Guid taskId = Guid.TryParse(idStr, out var g) ? g : DbConstants.NewUuidV7();
-            string name = task.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "";
+            bool hasExistingId = Guid.TryParse(idStr, out var existingTaskId);
+            Guid taskId = hasExistingId ? existingTaskId : DbConstants.NewUuidV7();
+            string name = (task.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "").Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return BadRequest(new { success = false, message = "Task name is required." });
+            }
+
+            bool isExisted = await _auditRepository.IsTaskNameExistsAsync(name, hasExistingId ? existingTaskId : null, ct);
+            if (isExisted)
+            {
+                return BadRequest(new { success = false, message = "Task Name already Existed" });
+            }
             string website = task.TryGetProperty("website", out var wProp) ? wProp.GetString() ?? "" : "";
             string email = task.TryGetProperty("email", out var eProp) ? eProp.GetString() ?? "" : "";
             string prompt = task.TryGetProperty("prompt", out var pProp) ? pProp.GetString() ?? "" : "";

@@ -14,6 +14,7 @@ public interface ISeoAuditRepository
     Task<IEnumerable<TaskSummaryProjection>> GetAllTasksAsync(bool isFromDashboard = false, CancellationToken ct = default);
     Task<PagedResult<TaskSummaryProjection>> GetTasksPagedAsync(int page, int pageSize, CancellationToken ct = default);
     Task<TaskSummaryProjection?> GetTaskByIdAsync(Guid taskId, CancellationToken ct = default);
+    Task<bool> IsTaskNameExistsAsync(string taskName, Guid? excludeTaskId = null, CancellationToken ct = default);
     Task<Guid> SaveTaskAsync(AuditTaskEntity task, CancellationToken ct = default);
     Task<bool> DeleteTaskAsync(Guid taskId, CancellationToken ct = default);
     Task<Dictionary<Guid, List<decimal>>> GetRecentRanksForAllTasksAsync(CancellationToken ct = default);

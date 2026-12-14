@@ -71,6 +71,16 @@ public sealed class PostgresSeoAuditRepository : ISeoAuditRepository, ITaskRepos
             new CommandDefinition(SqlQueries.GetTaskByIdProjected, new { TaskId = taskId }, cancellationToken: ct));
     }
 
+    public async Task<bool> IsTaskNameExistsAsync(string taskName, Guid? excludeTaskId = null, CancellationToken ct = default)
+    {
+        using var conn = _connectionFactory.CreateConnection();
+        return await conn.ExecuteScalarAsync<bool>(
+            new CommandDefinition(
+                SqlQueries.IsTaskNameExists,
+                new { TaskName = taskName, ExcludeTaskId = excludeTaskId },
+                cancellationToken: ct));
+    }
+
     public async Task<Guid> SaveTaskAsync(AuditTaskEntity task, CancellationToken ct = default)
     {
         if (task.TaskId == Guid.Empty)
